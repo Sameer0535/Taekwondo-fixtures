@@ -223,6 +223,11 @@ export function generateBracket(competitors) {
   // Assign sequential match numbers ONLY to active fights
   assignActiveMatchNumbers(rounds);
 
+  // Stamp drawId so multi-device sync distinguishes same-draw scoring from regenerations/swaps
+  if (rounds[0]?.[0]) {
+    rounds[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
   return rounds;
 }
 
@@ -303,6 +308,7 @@ export function updateMatchScore(rounds, matchId, winnerId, score1, score2, winT
   targetMatch.winType = winType;
   targetMatch.roundScores = roundScores;
   targetMatch.status = 'completed';
+  targetMatch.updatedAt = Date.now();
 
   // Clear subsequent path first (in case of score correction)
   clearSubsequentPath(newRounds, targetRoundIdx, targetMatchIdx);
@@ -344,6 +350,7 @@ export function clearMatchScore(rounds, matchId) {
   targetMatch.winType = null;
   targetMatch.roundScores = null;
   targetMatch.status = 'pending';
+  targetMatch.updatedAt = Date.now();
 
   clearSubsequentPath(newRounds, targetRoundIdx, targetMatchIdx);
   rebuildBracketState(newRounds);
@@ -358,11 +365,12 @@ export function clearMatchScore(rounds, matchId) {
 function clearSubsequentPath(rounds, roundIdx, matchIdx) {
   let currentRoundIdx = roundIdx;
   let currentMatchIdx = matchIdx;
+  const now = Date.now();
 
   while (currentRoundIdx < rounds.length - 1) {
-    const currentMatch = rounds[currentRoundIdx][currentMatchIdx];
     const nextMatchIdx = Math.floor(currentMatchIdx / 2);
     const nextMatch = rounds[currentRoundIdx + 1][nextMatchIdx];
+    const wasCompleted = nextMatch.status === 'completed' || !!nextMatch.winnerId;
 
     if (currentMatchIdx % 2 === 0) {
       nextMatch.p1 = null;
@@ -376,6 +384,9 @@ function clearSubsequentPath(rounds, roundIdx, matchIdx) {
     nextMatch.winType = null;
     nextMatch.roundScores = null;
     nextMatch.status = 'pending';
+    if (wasCompleted) {
+      nextMatch.updatedAt = now;
+    }
 
     currentRoundIdx++;
     currentMatchIdx = nextMatchIdx;
@@ -460,7 +471,6 @@ export function rebuildBracketState(rounds) {
 
   // Second pass: detect walkovers in higher rounds where one side is a dead end (no players possible)
   for (let r = 0; r < rounds.length - 1; r++) {
-    const currentRound = rounds[r];
     const nextRound = rounds[r + 1];
 
     for (let i = 0; i < nextRound.length; i++) {
@@ -502,6 +512,57 @@ export function rebuildBracketState(rounds) {
       }
     }
   }
+}
+
+function getRound0Signature(rounds) {
+  if (!Array.isArray(rounds) || !Array.isArray(rounds[0])) return '';
+  return rounds[0].map(m => `${m?.p1?.id || ''}:${m?.p2?.id || ''}`).join('|');
+}
+
+/**
+ * Conflict-free per-match merge for two copies of the same division bracket.
+ * If draws differ (regenerated/swapped), picks the newer division timestamp.
+ * If same draw, merges match outcomes by per-match updatedAt and rebuilds propagation.
+ */
+export function mergeDivisionRounds(aRounds, bRounds, aTs = 0, bTs = 0) {
+  if (!Array.isArray(bRounds) || bRounds.length === 0) return aRounds;
+  if (!Array.isArray(aRounds) || aRounds.length === 0) return bRounds;
+
+  const aDrawId = aRounds[0]?.[0]?.drawId || '';
+  const bDrawId = bRounds[0]?.[0]?.drawId || '';
+  const aSig = getRound0Signature(aRounds);
+  const bSig = getRound0Signature(bRounds);
+
+  if (aRounds.length !== bRounds.length || aDrawId !== bDrawId || aSig !== bSig) {
+    return bTs >= aTs ? bRounds : aRounds;
+  }
+
+  const base = JSON.parse(JSON.stringify(bTs >= aTs ? bRounds : aRounds));
+  for (let r = 0; r < base.length; r++) {
+    for (let m = 0; m < base[r].length; m++) {
+      const mA = aRounds[r]?.[m];
+      const mB = bRounds[r]?.[m];
+      if (!mA || !mB) continue;
+
+      const tsA = Number(mA.updatedAt) || (mA.status === 'completed' ? Number(aTs) || 0 : 0);
+      const tsB = Number(mB.updatedAt) || (mB.status === 'completed' ? Number(bTs) || 0 : 0);
+
+      if (tsA !== tsB) {
+        const chosen = tsB > tsA ? mB : mA;
+        base[r][m].winnerId = chosen.winnerId ?? null;
+        base[r][m].score1 = chosen.score1 ?? null;
+        base[r][m].score2 = chosen.score2 ?? null;
+        base[r][m].winType = chosen.winType ?? null;
+        base[r][m].roundScores = chosen.roundScores ?? null;
+        base[r][m].status = chosen.status || 'pending';
+        if (chosen.updatedAt) base[r][m].updatedAt = chosen.updatedAt;
+      }
+    }
+  }
+
+  rebuildBracketState(base);
+  assignActiveMatchNumbers(base);
+  return base;
 }
 
 

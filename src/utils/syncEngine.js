@@ -1,4 +1,5 @@
 // Multi-Device & Multi-Tab Conflict-Free Tournament Sync Engine
+import { mergeDivisionRounds } from './bracketBuilder.js';
 
 const CLIENT_ID_KEY = 'tkd_sync_client_id_v1';
 const ROOM_ID_KEY = 'tkd_sync_room_v1';
@@ -127,19 +128,25 @@ export function mergeTournamentState(local, remote) {
   for (const divId of allDivIds) {
     const lTs = Number(localBTs[divId]) || 0;
     const rTs = Number(remoteBTs[divId]) || 0;
-    if (rTs > lTs) {
-      if (remoteBrackets[divId] !== undefined && remoteBrackets[divId] !== null) {
-        mergedBrackets[divId] = remoteBrackets[divId];
+    const lVal = localBrackets[divId];
+    const rVal = remoteBrackets[divId];
+
+    if (lVal && rVal) {
+      mergedBrackets[divId] = mergeDivisionRounds(lVal, rVal, lTs, rTs);
+      const maxTs = Math.max(lTs, rTs);
+      if (maxTs > 0) mergedBracketUpdatedAt[divId] = maxTs;
+    } else if (rTs > lTs) {
+      if (rVal !== undefined && rVal !== null) {
+        mergedBrackets[divId] = rVal;
       }
       if (rTs > 0) mergedBracketUpdatedAt[divId] = rTs;
     } else if (lTs > rTs) {
-      if (localBrackets[divId] !== undefined && localBrackets[divId] !== null) {
-        mergedBrackets[divId] = localBrackets[divId];
+      if (lVal !== undefined && lVal !== null) {
+        mergedBrackets[divId] = lVal;
       }
       if (lTs > 0) mergedBracketUpdatedAt[divId] = lTs;
     } else {
-      // Equal timestamps: prefer whichever has data, else local
-      const val = localBrackets[divId] !== undefined ? localBrackets[divId] : remoteBrackets[divId];
+      const val = lVal !== undefined ? lVal : rVal;
       if (val !== undefined && val !== null) {
         mergedBrackets[divId] = val;
       }
@@ -243,12 +250,12 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
   }
 }
 
-export async function pullSyncState(roomId, sinceVersion = 0) {
+export async function pullSyncState(roomId, sinceVersion = 0, sinceTs = 0) {
   if (!canUseServerSync()) {
     return { available: false, reason: 'offline-protocol' };
   }
   const cleanRoom = sanitizeRoomId(roomId);
-  const url = `/api/live-sync?room=${encodeURIComponent(cleanRoom)}&since=${encodeURIComponent(String(sinceVersion || 0))}`;
+  const url = `/api/live-sync?room=${encodeURIComponent(cleanRoom)}&since=${encodeURIComponent(String(sinceVersion || 0))}&sinceTs=${encodeURIComponent(String(sinceTs || 0))}`;
 
   try {
     const resp = await fetchWithTimeout(url, { method: 'GET', cache: 'no-store' });

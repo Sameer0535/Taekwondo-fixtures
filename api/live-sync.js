@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { mergeDivisionRounds } from '../src/utils/bracketBuilder.js';
 
 // In-memory cache (warm serverless instances & single-node environments)
 const memoryStore = new Map();
@@ -160,14 +161,21 @@ export function mergeServerState(existing, incoming) {
   for (const divId of allDivIds) {
     const cTs = Number(curBTs[divId]) || 0;
     const iTs = Number(incBTs[divId]) || 0;
-    if (iTs >= cTs) {
-      if (incBrackets[divId] !== undefined && incBrackets[divId] !== null) {
-        mergedBrackets[divId] = incBrackets[divId];
+    const cVal = curBrackets[divId];
+    const iVal = incBrackets[divId];
+
+    if (cVal && iVal) {
+      mergedBrackets[divId] = mergeDivisionRounds(cVal, iVal, cTs, iTs);
+      const maxTs = Math.max(cTs, iTs);
+      if (maxTs > 0) mergedBracketUpdatedAt[divId] = maxTs;
+    } else if (iTs >= cTs) {
+      if (iVal !== undefined && iVal !== null) {
+        mergedBrackets[divId] = iVal;
       }
       if (iTs > 0) mergedBracketUpdatedAt[divId] = iTs;
     } else {
-      if (curBrackets[divId] !== undefined && curBrackets[divId] !== null) {
-        mergedBrackets[divId] = curBrackets[divId];
+      if (cVal !== undefined && cVal !== null) {
+        mergedBrackets[divId] = cVal;
       }
       if (cTs > 0) mergedBracketUpdatedAt[divId] = cTs;
     }
@@ -243,6 +251,7 @@ export default async function handler(req, res) {
     const urlObj = new URL(req.url, 'http://localhost');
     const room = sanitizeRoomId(urlObj.searchParams.get('room'));
     const since = Number(urlObj.searchParams.get('since') || '0');
+    const sinceTs = Number(urlObj.searchParams.get('sinceTs') || '0');
     const storageCfg = getStorageConfig();
 
     if (req.method === 'GET') {
@@ -261,7 +270,11 @@ export default async function handler(req, res) {
         return;
       }
 
-      if (since > 0 && record.version <= since) {
+      const isUnchanged = sinceTs > 0
+        ? (record.updatedAt === sinceTs && record.version === since)
+        : (since > 0 && record.version <= since);
+
+      if (isUnchanged) {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({

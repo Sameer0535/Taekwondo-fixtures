@@ -194,6 +194,7 @@ function App() {
   const stateRef = useRef(tournamentState);
   stateRef.current = tournamentState;
   const serverVersionRef = useRef(0);
+  const serverUpdatedAtRef = useRef(0);
   const hasPendingPushRef = useRef(false);
   const pushTimerRef = useRef(null);
   const isPushingRef = useRef(false);
@@ -266,6 +267,7 @@ function App() {
       }
 
       serverVersionRef.current = Math.max(serverVersionRef.current, result.version || 0);
+      serverUpdatedAtRef.current = result.updatedAt || serverUpdatedAtRef.current;
       setSyncStorageMode(result.storageMode || 'relay');
       setSyncStatus('synced');
       setLastSyncedAt(Date.now());
@@ -320,7 +322,8 @@ function App() {
     }
 
     const since = forceFull ? 0 : serverVersionRef.current;
-    const result = await pullSyncState(targetRoom, since);
+    const sinceTs = forceFull ? 0 : serverUpdatedAtRef.current;
+    const result = await pullSyncState(targetRoom, since, sinceTs);
 
     if (!result.available) {
       setSyncStatus('local');
@@ -341,7 +344,8 @@ function App() {
       return;
     }
 
-    serverVersionRef.current = Math.max(serverVersionRef.current, result.version || 0);
+    serverVersionRef.current = result.version || 0;
+    serverUpdatedAtRef.current = result.updatedAt || 0;
     setSyncStatus('synced');
     setLastSyncedAt(Date.now());
 
@@ -368,6 +372,7 @@ function App() {
   // Setup BroadcastChannel, storage listener, iframe postMessage, and polling loop per roomId
   useEffect(() => {
     serverVersionRef.current = 0;
+    serverUpdatedAtRef.current = 0;
     setRoomInput(roomId);
 
     // 1. BroadcastChannel for instant multi-tab sync on same device

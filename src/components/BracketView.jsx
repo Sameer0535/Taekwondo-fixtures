@@ -24,6 +24,37 @@ const getStepPath = (x1, y1, x2, y2) => {
   return `M ${x1} ${y1} H ${xmid - r} Q ${xmid} ${y1}, ${xmid} ${y1_corner} V ${y2_corner} Q ${xmid} ${y2}, ${xmid + r} ${y2} H ${x2}`;
 };
 
+// Interactive layout constants — MUST stay in sync with CSS card dimensions
+const CARD_H = 100;
+const GAP = 14;
+const SLOT = CARD_H + GAP;
+const HEADER = 50;
+const COL_W = 260;
+const COL_GAP = 64;
+const COL_STEP = COL_W + COL_GAP;
+const MARGIN = 48;
+
+const INFO_BAR_H = 24;
+const ROW_H = 38;
+const CARD_MID = CARD_H / 2;
+const BLUE_SLOT_MID = INFO_BAR_H + ROW_H / 2;
+const RED_SLOT_MID = INFO_BAR_H + ROW_H + ROW_H / 2;
+
+// Large bracket print layout constants
+const P_CARD_H = 74;
+const P_GAP = 8;
+const P_SLOT = P_CARD_H + P_GAP;
+const P_COL_W = 240;
+const P_COL_GAP = 40;
+const P_COL_STEP = P_COL_W + P_COL_GAP;
+const P_MARGIN = 24;
+const P_HEADER = 36;
+const P_CARD_MID = P_CARD_H / 2;
+const P_INFO_BAR_H = 18;
+const P_ROW_H = 28;
+const P_BLUE_MID = P_INFO_BAR_H + P_ROW_H / 2;
+const P_RED_MID = P_INFO_BAR_H + P_ROW_H + P_ROW_H / 2;
+
 function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, onRegenerate, hideHeaderTitle = false }) {
   const [selectedMatch, setSelectedMatch] = useState(null);
 
@@ -36,23 +67,6 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
   const [isDragging, setIsDragging] = useState(false);
   const dragStart = useRef({ x: 0, y: 0 });
   const containerRef = useRef(null);
-
-  // Layout constants — MUST stay in sync with CSS card dimensions
-  const CARD_H = 100;
-  const GAP = 14;        // visible gap between adjacent cards
-  const SLOT = CARD_H + GAP;   // 114px per leaf slot
-  const HEADER = 50;     // space for round header above first card
-  const COL_W = 260;     // bracket-round column width
-  const COL_GAP = 64;    // gap between round columns (4rem)
-  const COL_STEP = COL_W + COL_GAP;  // 324px per column step
-  const MARGIN = 48;     // outer margin around the bracket area
-
-  // Sub-element Y offsets — pixel-perfect centers of each section
-  const INFO_BAR_H = 24;                             // 24px info bar
-  const ROW_H = 38;                                  // 38px per competitor row
-  const CARD_MID = CARD_H / 2;                       // 50 — center of whole card
-  const BLUE_SLOT_MID = INFO_BAR_H + ROW_H / 2;     // 43 — center of blue row
-  const RED_SLOT_MID = INFO_BAR_H + ROW_H + ROW_H / 2; // 81 — center of red row
 
   // Dynamic tree positioning layout logic — Forward (leaves → root) approach
   const { processedRounds, columnHeight, containerWidth } = useMemo(() => {
@@ -302,6 +316,10 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
         rebuildBracketState(clonedRounds);
         assignActiveMatchNumbers(clonedRounds);
 
+        if (clonedRounds[0]?.[0]) {
+          clonedRounds[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        }
+
         return {
           ...prev,
           [divisionId]: clonedRounds
@@ -458,20 +476,6 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
   // Large Bracket Print Slicing (Pool A, Pool B, Finals & Semifinals)
   const isLargeBracket = processedRounds.length > 0 && processedRounds[0].length > 8;
 
-  const P_CARD_H = 74;
-  const P_GAP = 8;
-  const P_SLOT = P_CARD_H + P_GAP; // 82px per leaf slot
-  const P_COL_W = 240;
-  const P_COL_GAP = 40;
-  const P_COL_STEP = P_COL_W + P_COL_GAP; // 280px per round column
-  const P_MARGIN = 24;
-  const P_HEADER = 36;
-  const P_CARD_MID = P_CARD_H / 2; // 37
-  const P_INFO_BAR_H = 18;
-  const P_ROW_H = 28;
-  const P_BLUE_MID = P_INFO_BAR_H + P_ROW_H / 2; // 32
-  const P_RED_MID = P_INFO_BAR_H + P_ROW_H + P_ROW_H / 2; // 60
-
   const printPages = useMemo(() => {
     if (!isLargeBracket || !processedRounds || processedRounds.length === 0) return [];
     const totalRounds = processedRounds.length;
@@ -585,7 +589,7 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
       { name: "Pool B (Bottom Half)", ...poolB, totalRoundsCount: totalRounds },
       { name: "Finals & Semifinals", ...finals, totalRoundsCount: totalRounds }
     ];
-  }, [processedRounds, isLargeBracket, rounds]);
+  }, [processedRounds, isLargeBracket]);
 
   const getPrintPlaceholder = (isP1, match, page) => {
     if (page?.isFinals) {

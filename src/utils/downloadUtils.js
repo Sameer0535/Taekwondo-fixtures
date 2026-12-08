@@ -24,7 +24,7 @@ export function downloadBlob(content, filename, mimeType = 'application/octet-st
   setTimeout(() => {
     link.remove();
     URL.revokeObjectURL(url);
-  }, 1500);
+  }, 5000);
 }
 
 function escapeCsvCell(val) {
