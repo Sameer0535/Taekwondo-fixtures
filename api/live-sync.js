@@ -1,0 +1,354 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+// In-memory cache (warm serverless instances & single-node environments)
+const memoryStore = new Map();
+
+function sanitizeRoomId(raw) {
+  const cleaned = String(raw || 'default')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 64);
+  return cleaned || 'default';
+}
+
+function getStorageConfig() {
+  const redisUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+  if (redisUrl && redisToken) {
+    return { mode: 'kv', redisUrl: redisUrl.replace(/\/+$/, ''), redisToken };
+  }
+  return { mode: 'relay' };
+}
+
+function getTempFilePath(room) {
+  return path.join(os.tmpdir(), `tkd-fixtures-sync-${room}.json`);
+}
+
+async function readRoomRecord(room) {
+  const cfg = getStorageConfig();
+
+  if (cfg.mode === 'kv') {
+    try {
+      const key = `tkd_fixtures_room:${room}`;
+      const resp = await fetch(`${cfg.redisUrl}/get/${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${cfg.redisToken}` }
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.result) {
+          const parsed = typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
+          memoryStore.set(room, parsed);
+          return parsed;
+        }
+      }
+    } catch (err) {
+      console.error('[live-sync] KV read failed, falling back to memory:', err?.message);
+    }
+  }
+
+  if (memoryStore.has(room)) {
+    return memoryStore.get(room);
+  }
+
+  try {
+    const raw = await fs.readFile(getTempFilePath(room), 'utf8');
+    const parsed = JSON.parse(raw);
+    memoryStore.set(room, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function writeRoomRecord(room, record) {
+  const cfg = getStorageConfig();
+  memoryStore.set(room, record);
+
+  if (cfg.mode === 'kv') {
+    try {
+      const key = `tkd_fixtures_room:${room}`;
+      const serialized = JSON.stringify(record);
+      const resp = await fetch(`${cfg.redisUrl}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.redisToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(['SET', key, serialized])
+      });
+      if (!resp.ok) {
+        throw new Error(`KV SET failed with status ${resp.status}`);
+      }
+      return 'kv';
+    } catch (err) {
+      console.error('[live-sync] KV write failed, using temp file fallback:', err?.message);
+    }
+  }
+
+  try {
+    await fs.writeFile(getTempFilePath(room), JSON.stringify(record), 'utf8');
+  } catch {
+    // Ignore read-only fs errors; memoryStore still holds the record
+  }
+  return 'relay';
+}
+
+/**
+ * Conflict-free tournament state merge:
+ * - Respects full reset / import (resetAt)
+ * - Merges per-division brackets & court assignments by timestamp so multiple courts
+ *   can score different divisions simultaneously without overwriting each other.
+ */
+export function mergeServerState(existing, incoming) {
+  if (!existing || !existing.state) {
+    return {
+      version: Math.max(1, Number(incoming.version) || 1),
+      updatedAt: Number(incoming.updatedAt) || Date.now(),
+      updatedBy: incoming.clientId || 'unknown',
+      state: incoming.state
+    };
+  }
+
+  const cur = existing.state;
+  const inc = incoming.state || {};
+
+  const curResetAt = Number(cur.resetAt) || 0;
+  const incResetAt = Number(inc.resetAt) || 0;
+
+  // If incoming is a newer full reset / import / sample load, adopt it wholesale
+  if (incResetAt > curResetAt) {
+    return {
+      version: (Number(existing.version) || 0) + 1,
+      updatedAt: Math.max(Date.now(), Number(incoming.updatedAt) || 0),
+      updatedBy: incoming.clientId || 'unknown',
+      state: inc
+    };
+  }
+
+  // If incoming predates a server full reset, keep server state
+  if (incResetAt < curResetAt) {
+    return existing;
+  }
+
+  // Merge competitors by competitorsUpdatedAt
+  const curCompTs = Number(cur.competitorsUpdatedAt) || 0;
+  const incCompTs = Number(inc.competitorsUpdatedAt) || 0;
+  const competitors = incCompTs >= curCompTs && Array.isArray(inc.competitors)
+    ? inc.competitors
+    : cur.competitors;
+  const competitorsUpdatedAt = Math.max(curCompTs, incCompTs);
+
+  // Merge brackets per division by bracketUpdatedAt[divId]
+  const curBrackets = (cur.brackets && typeof cur.brackets === 'object') ? cur.brackets : {};
+  const incBrackets = (inc.brackets && typeof inc.brackets === 'object') ? inc.brackets : {};
+  const curBTs = (cur.bracketUpdatedAt && typeof cur.bracketUpdatedAt === 'object') ? cur.bracketUpdatedAt : {};
+  const incBTs = (inc.bracketUpdatedAt && typeof inc.bracketUpdatedAt === 'object') ? inc.bracketUpdatedAt : {};
+
+  const mergedBrackets = {};
+  const mergedBracketUpdatedAt = {};
+  const allDivIds = new Set([
+    ...Object.keys(curBrackets),
+    ...Object.keys(incBrackets),
+    ...Object.keys(curBTs),
+    ...Object.keys(incBTs)
+  ]);
+
+  for (const divId of allDivIds) {
+    const cTs = Number(curBTs[divId]) || 0;
+    const iTs = Number(incBTs[divId]) || 0;
+    if (iTs >= cTs) {
+      if (incBrackets[divId] !== undefined && incBrackets[divId] !== null) {
+        mergedBrackets[divId] = incBrackets[divId];
+      }
+      if (iTs > 0) mergedBracketUpdatedAt[divId] = iTs;
+    } else {
+      if (curBrackets[divId] !== undefined && curBrackets[divId] !== null) {
+        mergedBrackets[divId] = curBrackets[divId];
+      }
+      if (cTs > 0) mergedBracketUpdatedAt[divId] = cTs;
+    }
+  }
+
+  // Merge divisionCourts per division by courtUpdatedAt[divId]
+  const curCourts = (cur.divisionCourts && typeof cur.divisionCourts === 'object') ? cur.divisionCourts : {};
+  const incCourts = (inc.divisionCourts && typeof inc.divisionCourts === 'object') ? inc.divisionCourts : {};
+  const curCTs = (cur.courtUpdatedAt && typeof cur.courtUpdatedAt === 'object') ? cur.courtUpdatedAt : {};
+  const incCTs = (inc.courtUpdatedAt && typeof inc.courtUpdatedAt === 'object') ? inc.courtUpdatedAt : {};
+
+  const mergedCourts = {};
+  const mergedCourtUpdatedAt = {};
+  const allCourtIds = new Set([
+    ...Object.keys(curCourts),
+    ...Object.keys(incCourts),
+    ...Object.keys(curCTs),
+    ...Object.keys(incCTs)
+  ]);
+
+  for (const divId of allCourtIds) {
+    const cTs = Number(curCTs[divId]) || 0;
+    const iTs = Number(incCTs[divId]) || 0;
+    if (iTs >= cTs) {
+      if (incCourts[divId] !== undefined) mergedCourts[divId] = incCourts[divId];
+      if (iTs > 0) mergedCourtUpdatedAt[divId] = iTs;
+    } else {
+      if (curCourts[divId] !== undefined) mergedCourts[divId] = curCourts[divId];
+      if (cTs > 0) mergedCourtUpdatedAt[divId] = cTs;
+    }
+  }
+
+  // Settings (totalCourts, tournamentMode) by settingsUpdatedAt
+  const curSetTs = Number(cur.settingsUpdatedAt) || 0;
+  const incSetTs = Number(inc.settingsUpdatedAt) || 0;
+  const useIncSettings = incSetTs >= curSetTs;
+
+  const mergedState = {
+    competitors,
+    brackets: mergedBrackets,
+    divisionCourts: mergedCourts,
+    totalCourts: useIncSettings && inc.totalCourts ? Number(inc.totalCourts) : (Number(cur.totalCourts) || 4),
+    tournamentMode: useIncSettings && inc.tournamentMode ? inc.tournamentMode : (cur.tournamentMode || 'official'),
+    resetAt: Math.max(curResetAt, incResetAt),
+    competitorsUpdatedAt,
+    bracketUpdatedAt: mergedBracketUpdatedAt,
+    courtUpdatedAt: mergedCourtUpdatedAt,
+    settingsUpdatedAt: Math.max(curSetTs, incSetTs)
+  };
+
+  return {
+    version: (Number(existing.version) || 0) + 1,
+    updatedAt: Math.max(Date.now(), Number(existing.updatedAt) || 0, Number(incoming.updatedAt) || 0),
+    updatedBy: incoming.clientId || 'unknown',
+    state: mergedState
+  };
+}
+
+export default async function handler(req, res) {
+  // CORS headers for cross-origin / embedded iframe sync
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+
+  try {
+    const urlObj = new URL(req.url, 'http://localhost');
+    const room = sanitizeRoomId(urlObj.searchParams.get('room'));
+    const since = Number(urlObj.searchParams.get('since') || '0');
+    const storageCfg = getStorageConfig();
+
+    if (req.method === 'GET') {
+      const record = await readRoomRecord(room);
+      if (!record) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({
+          ok: true,
+          room,
+          version: 0,
+          updatedAt: 0,
+          storageMode: storageCfg.mode,
+          state: null
+        }));
+        return;
+      }
+
+      if (since > 0 && record.version <= since) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({
+          ok: true,
+          room,
+          version: record.version,
+          updatedAt: record.updatedAt,
+          updatedBy: record.updatedBy,
+          storageMode: storageCfg.mode,
+          unchanged: true
+        }));
+        return;
+      }
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        ok: true,
+        room,
+        version: record.version,
+        updatedAt: record.updatedAt,
+        updatedBy: record.updatedBy,
+        storageMode: storageCfg.mode,
+        unchanged: false,
+        state: record.state
+      }));
+      return;
+    }
+
+    if (req.method === 'POST') {
+      let body = req.body;
+      if (typeof body === 'string') {
+        body = body ? JSON.parse(body) : {};
+      } else if (!body) {
+        const chunks = [];
+        for await (const chunk of req) {
+          chunks.push(chunk);
+        }
+        const raw = Buffer.concat(chunks).toString('utf8');
+        body = raw ? JSON.parse(raw) : {};
+      }
+
+      // Support both new structured { room, clientId, updatedAt, state } and legacy flat { competitors, brackets, divisionCourts }
+      const targetRoom = sanitizeRoomId(body.room || room);
+      const statePayload = body.state || {
+        competitors: Array.isArray(body.competitors) ? body.competitors : [],
+        brackets: body.brackets && typeof body.brackets === 'object' ? body.brackets : {},
+        divisionCourts: body.divisionCourts && typeof body.divisionCourts === 'object' ? body.divisionCourts : {},
+        totalCourts: Number(body.totalCourts) || 4,
+        tournamentMode: body.tournamentMode || 'official',
+        resetAt: Number(body.resetAt) || 0,
+        competitorsUpdatedAt: Number(body.updatedAt) || Date.now(),
+        bracketUpdatedAt: body.bracketUpdatedAt || {},
+        courtUpdatedAt: body.courtUpdatedAt || {},
+        settingsUpdatedAt: Number(body.updatedAt) || Date.now()
+      };
+
+      const existing = await readRoomRecord(targetRoom);
+      const merged = mergeServerState(existing, {
+        clientId: body.clientId || 'legacy',
+        version: body.version,
+        updatedAt: body.updatedAt || Date.now(),
+        state: statePayload
+      });
+
+      const actualMode = await writeRoomRecord(targetRoom, merged);
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        ok: true,
+        room: targetRoom,
+        version: merged.version,
+        updatedAt: merged.updatedAt,
+        updatedBy: merged.updatedBy,
+        storageMode: actualMode,
+        state: merged.state
+      }));
+      return;
+    }
+
+    res.statusCode = 405;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+  } catch (err) {
+    res.statusCode = 500;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: false, error: err?.message || 'Sync server error' }));
+  }
+}

@@ -596,9 +596,18 @@ export const TOURNAMENT_STRUCTURE = {
  * strictly keeping Regular and Freshers separate, with zero emojis.
  */
 export function getCompetitorDivision(c) {
-  // 1. Maintain 100% backward compatibility for Dasara
+  // 1. Maintain 100% backward compatibility for Regular Dasara seed brackets while keeping Freshers separate
   if (c.ageCategory === 'Dasara' || c.event === 'Dasara') {
     const wc = c.weightClass || 'Under 56kg';
+    const tier = c.categoryType === 'Freshers' ? 'Freshers' : 'Regular';
+    if (tier === 'Freshers') {
+      return {
+        divId: `Dasara_Freshers_${c.gender}_${wc}`.replace(/[\s/-]+/g, '_'),
+        divName: `Dasara (Freshers) ${c.gender} ${wc}`,
+        event: 'Dasara',
+        categoryType: 'Freshers'
+      };
+    }
     return {
       divId: `${c.gender}_Dasara_${wc}`.replace(/\s+/g, '_'),
       divName: `${c.gender} Dasara ${wc}`,
@@ -607,9 +616,18 @@ export function getCompetitorDivision(c) {
     };
   }
 
-  // 2. Para K41/K44
+  // 2. Para K41/K44 (keep Regular & Freshers separate)
   if (c.ageCategory === 'Para K41/K44' || c.event === 'Para K41/K44') {
     const wc = c.weightClass || 'K41/K44 -58 kg';
+    const tier = c.categoryType === 'Freshers' ? 'Freshers' : 'Regular';
+    if (tier === 'Freshers') {
+      return {
+        divId: `Para_K41_K44_Freshers_${c.gender}_${wc}`.replace(/[\s/-]+/g, '_'),
+        divName: `Para K41/K44 (Freshers) ${c.gender} ${wc}`,
+        event: 'Para K41/K44',
+        categoryType: 'Freshers'
+      };
+    }
     return {
       divId: `Para_K41_K44_${c.gender}_${wc}`.replace(/[\s/-]+/g, '_'),
       divName: `Para K41/K44 ${c.gender} ${wc}`,

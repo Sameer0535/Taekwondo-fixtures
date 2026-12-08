@@ -12,10 +12,13 @@
   
   --blue-comp: #2563eb;
   --blue-comp-bg: #eff6ff;
+  --blue-comp-light: #eff6ff;
   --blue-comp-border: #bfdbfe;
   
   --red-comp: #dc2626;
   --red-comp-bg: #fef2f2;
+  --red-comp-light: #fef2f2;
+  --green-comp: #059669;
   --red-comp-border: #fecaca;
   
   --gold: #d97706;
@@ -23,6 +26,7 @@
   --bronze: #b45309;
   
   --text-main: #0f172a;
+  --text-color: #0f172a;
   --text-muted: #64748b;
   --text-dark: #0f172a;
   
@@ -965,6 +969,14 @@ body {
     box-sizing: border-box !important;
   }
 
+  .standings-print {
+    display: block !important;
+    margin-top: 1rem !important;
+    margin-left: auto !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
   .print-only-page {
     display: block !important;
     page-break-after: always !important;
@@ -1023,8 +1035,62 @@ body {
 
 .print-only-header,
 .print-only-page,
-.print-page-header {
+.print-page-header,
+.standings-print {
   display: none;
+}
+
+/* Multi-Device Live Sync Status Pill */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-secondary);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.sync-pill:hover {
+  border-color: var(--primary);
+  background-color: var(--bg-tertiary);
+}
+
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.sync-dot.synced {
+  background-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+}
+
+.sync-dot.syncing {
+  background-color: #3b82f6;
+  animation: syncPulse 1s infinite ease-in-out;
+}
+
+.sync-dot.local {
+  background-color: #f59e0b;
+}
+
+.sync-dot.error {
+  background-color: #ef4444;
+}
+
+@keyframes syncPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
 }
 
 /* Disable CSS-based connection lines in favor of perfect dynamic SVG overlay lines */

@@ -6,6 +6,7 @@ import {
   CATEGORY_TIERS, 
   TOURNAMENT_STRUCTURE 
 } from '../data/tournamentCategories';
+import { exportCompetitorsCsv } from '../utils/downloadUtils';
 
 const GROUP4_AGE_CLASSES = ['U-4', 'U-6', 'U-8', 'U-10', 'U-12', 'U-15', 'U-18', 'A-18'];
 
@@ -27,7 +28,7 @@ function CompetitorList({
   const [categoryType, setCategoryType] = useState('Regular'); // 'Regular' | 'Freshers'
   const [subCategory, setSubCategory] = useState('Individual');
   const [gender, setGender] = useState('Male');
-  const [ageCategory, setAgeCategory] = useState('Senior');
+  const [ageCategory, setAgeCategory] = useState('Over 17');
   const [weightClass, setWeightClass] = useState('Under 68kg');
 
   // Current event configuration
@@ -47,14 +48,28 @@ function CompetitorList({
       if (!GROUP4_AGE_CLASSES.includes(ageCategory)) {
         setAgeCategory('U-10');
       }
+      if (!GROUP4_AGE_CLASSES.includes(bulkAgeCategory)) {
+        setBulkAgeCategory('U-10');
+      }
+      if (gender !== 'Male' && gender !== 'Female') {
+        setGender('Male');
+      }
+      if (bulkGender !== 'Male' && bulkGender !== 'Female') {
+        setBulkGender('Male');
+      }
     } else {
       if (GROUP4_AGE_CLASSES.includes(ageCategory)) {
-        setAgeCategory('Senior');
-        const weights = WEIGHT_CATEGORIES['Senior']?.[gender] || [];
+        setAgeCategory('Over 17');
+        const weights = WEIGHT_CATEGORIES['Over 17']?.[gender] || [];
         if (weights.length > 0) setWeightClass(weights[0].value);
       }
+      if (GROUP4_AGE_CLASSES.includes(bulkAgeCategory)) {
+        setBulkAgeCategory('Over 17');
+        const weights = WEIGHT_CATEGORIES['Over 17']?.[bulkGender] || [];
+        if (weights.length > 0) setBulkWeightClass(weights[0].value);
+      }
     }
-  }, [tournamentMode, ageCategory, gender]);
+  }, [tournamentMode, ageCategory, gender, bulkAgeCategory, bulkGender]);
 
   // Custom Searchable Dropdown state
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -163,7 +178,7 @@ function CompetitorList({
   const [bulkCategoryType, setBulkCategoryType] = useState('Regular');
   const [bulkSubCategory, setBulkSubCategory] = useState('Individual');
   const [bulkGender, setBulkGender] = useState('Male');
-  const [bulkAgeCategory, setBulkAgeCategory] = useState('Senior');
+  const [bulkAgeCategory, setBulkAgeCategory] = useState('Over 17');
   const [bulkWeightClass, setBulkWeightClass] = useState('Under 68kg');
 
   const bulkEventCfg = TOURNAMENT_STRUCTURE[bulkEvent] || TOURNAMENT_STRUCTURE['Kyorugi'];
@@ -221,12 +236,31 @@ function CompetitorList({
     }
   };
 
+  const handleBulkSubCategoryChange = (newSubId) => {
+    setBulkSubCategory(newSubId);
+    const sub = bulkSubCats.find(s => s.id === newSubId);
+    if (sub) {
+      const validGenders = sub.genders || ['Male', 'Female'];
+      const newGender = validGenders.includes(bulkGender) ? bulkGender : validGenders[0];
+      setBulkGender(newGender);
+      const validAges = sub.ageDivisions || ['Over 17'];
+      const newAge = validAges.includes(bulkAgeCategory) ? bulkAgeCategory : validAges[0];
+      setBulkAgeCategory(newAge);
+      if (sub.hasWeights) {
+        const weights = WEIGHT_CATEGORIES[newAge]?.[newGender] || [];
+        setBulkWeightClass(weights.length > 0 ? weights[0].value : '');
+      } else {
+        setBulkWeightClass(sub.defaultWeight || sub.name || '');
+      }
+    }
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!name.trim()) return;
 
     const newCompetitor = {
-      id: 'c_' + Math.random().toString(36).substr(2, 9),
+      id: 'c_' + Math.random().toString(36).slice(2, 11),
       name: name.trim(),
       club: club.trim() || 'Independent',
       country,
@@ -264,16 +298,16 @@ function CompetitorList({
         const compEvent = parts.length >= 8 ? parts[7] : bulkEvent;
 
         newComps.push({
-          id: 'c_' + Math.random().toString(36).substr(2, 9),
+          id: 'c_' + Math.random().toString(36).slice(2, 11),
           name: compName,
           club: compClub,
           gender: compGender,
           ageCategory: compAgeCategory,
           weightClass: compWeightClass,
           country: compCountry,
-          categoryType: compTier,
-          event: compEvent,
-          subCategory: bulkActiveSub.id || bulkSubCategory,
+          categoryType: tournamentMode === 'group4' ? 'Regular' : compTier,
+          event: tournamentMode === 'group4' ? 'Kyorugi' : compEvent,
+          subCategory: tournamentMode === 'group4' ? 'Individual' : (bulkActiveSub.id || bulkSubCategory),
           rank: '',
           seed: null
         });
@@ -620,7 +654,7 @@ function CompetitorList({
                   value={gender} 
                   onChange={e => handleGenderChange(e.target.value)}
                 >
-                  {(activeSubCat.genders || ['Male', 'Female']).map(g => (
+                  {(tournamentMode === 'group4' ? ['Male', 'Female'] : (activeSubCat.genders || ['Male', 'Female'])).map(g => (
                     <option key={g} value={g}>{g}</option>
                   ))}
                 </select>
@@ -706,47 +740,51 @@ function CompetitorList({
             <h4 style={{ marginBottom: '0.75rem', fontSize: '1.1rem', fontWeight: 700 }}>Bulk Competitor Import</h4>
             
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" style={{ fontSize: '0.75rem' }}>Event</label>
-                <select 
-                  className="form-control" 
-                  style={{ fontSize: '0.85rem' }} 
-                  value={bulkEvent} 
-                  onChange={e => handleBulkEventChange(e.target.value)}
-                >
-                  {EVENT_TYPES.map(ev => (
-                    <option key={ev} value={ev}>{ev}</option>
-                  ))}
-                </select>
-              </div>
+              {tournamentMode !== 'group4' && (
+                <>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Event</label>
+                    <select 
+                      className="form-control" 
+                      style={{ fontSize: '0.85rem' }} 
+                      value={bulkEvent} 
+                      onChange={e => handleBulkEventChange(e.target.value)}
+                    >
+                      {EVENT_TYPES.map(ev => (
+                        <option key={ev} value={ev}>{ev}</option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" style={{ fontSize: '0.75rem' }}>Category Tier</label>
-                <select 
-                  className="form-control" 
-                  style={{ fontSize: '0.85rem' }} 
-                  value={bulkCategoryType} 
-                  onChange={e => handleBulkCategoryTypeChange(e.target.value)}
-                >
-                  {CATEGORY_TIERS.map(tier => (
-                    <option key={tier} value={tier}>{tier}</option>
-                  ))}
-                </select>
-              </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Category Tier</label>
+                    <select 
+                      className="form-control" 
+                      style={{ fontSize: '0.85rem' }} 
+                      value={bulkCategoryType} 
+                      onChange={e => handleBulkCategoryTypeChange(e.target.value)}
+                    >
+                      {CATEGORY_TIERS.map(tier => (
+                        <option key={tier} value={tier}>{tier}</option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" style={{ fontSize: '0.75rem' }}>Category / Format</label>
-                <select 
-                  className="form-control" 
-                  style={{ fontSize: '0.85rem' }} 
-                  value={bulkSubCategory} 
-                  onChange={e => setBulkSubCategory(e.target.value)}
-                >
-                  {bulkSubCats.map(sc => (
-                    <option key={sc.id} value={sc.id}>{sc.name}</option>
-                  ))}
-                </select>
-              </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Category / Format</label>
+                    <select 
+                      className="form-control" 
+                      style={{ fontSize: '0.85rem' }} 
+                      value={bulkSubCategory} 
+                      onChange={e => handleBulkSubCategoryChange(e.target.value)}
+                    >
+                      {bulkSubCats.map(sc => (
+                        <option key={sc.id} value={sc.id}>{sc.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label" style={{ fontSize: '0.75rem' }}>Gender</label>
@@ -763,7 +801,7 @@ function CompetitorList({
                     }
                   }}
                 >
-                  {(bulkActiveSub.genders || ['Male', 'Female']).map(g => (
+                  {(tournamentMode === 'group4' ? ['Male', 'Female'] : (bulkActiveSub.genders || ['Male', 'Female'])).map(g => (
                     <option key={g} value={g}>{g}</option>
                   ))}
                 </select>
@@ -784,7 +822,7 @@ function CompetitorList({
                     }
                   }}
                 >
-                  {(bulkActiveSub.ageDivisions || ['Senior']).map(ac => (
+                  {(tournamentMode === 'group4' ? GROUP4_AGE_CLASSES : (bulkActiveSub.ageDivisions || ['Over 17'])).map(ac => (
                     <option key={ac} value={ac}>{ac}</option>
                   ))}
                 </select>
@@ -831,14 +869,28 @@ function CompetitorList({
             <span>Registered Competitors ({competitors.length})</span>
           </div>
           
-          <input 
-            type="text" 
-            className="form-control"
-            style={{ minWidth: '160px', flex: 1, maxWidth: '250px', fontSize: '0.85rem' }}
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search competitor, club, division..."
-          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <input 
+              type="text" 
+              className="form-control"
+              style={{ minWidth: '160px', flex: 1, maxWidth: '250px', fontSize: '0.85rem' }}
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search competitor, club, division..."
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => exportCompetitorsCsv(
+                filteredCompetitors,
+                filterEvent !== 'all' ? `competitors_${filterEvent}` : 'competitors'
+              )}
+              disabled={filteredCompetitors.length === 0}
+              title="Download visible competitor list as CSV (Excel compatible)"
+            >
+              Export CSV ({filteredCompetitors.length})
+            </button>
+          </div>
         </div>
 
         {/* Quick Filter Bar: Regular vs Freshers, Event Filter (No Emojis) */}

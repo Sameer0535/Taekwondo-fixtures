@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import MatchModal from './MatchModal';
 import kyorixLogo from '../assets/kyorix-logo.png';
-import { updateMatchScore, assignActiveMatchNumbers, rebuildBracketState } from '../utils/bracketBuilder';
+import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState } from '../utils/bracketBuilder';
+import { exportBracketSvg } from '../utils/downloadUtils';
 import { nocToIso } from '../utils/countries';
 
 // Helper to draw a perfect step path with rounded corners
@@ -127,9 +128,11 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
 
   const handlePrint = () => {
     setPosition({ x: 0, y: 0 });
-    setTimeout(() => {
-      window.print();
-    }, 50);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.print();
+      });
+    });
   };
 
   // Quick navigation jump for large brackets on screen
@@ -218,6 +221,7 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
     
     setBrackets(prev => {
       const currentRounds = prev[divisionId];
+      if (!currentRounds) return prev;
       const updated = updateMatchScore(currentRounds, selectedMatch.id, winnerId, score1, score2, winType, roundScores);
       return {
         ...prev,
@@ -225,6 +229,21 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
       };
     });
     
+    setSelectedMatch(null);
+  };
+
+  // Clear / undo a match score
+  const handleClearScore = () => {
+    if (!selectedMatch) return;
+    setBrackets(prev => {
+      const currentRounds = prev[divisionId];
+      if (!currentRounds) return prev;
+      const updated = clearMatchScore(currentRounds, selectedMatch.id);
+      return {
+        ...prev,
+        [divisionId]: updated
+      };
+    });
     setSelectedMatch(null);
   };
 
@@ -359,8 +378,8 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
     if (match.roundIndex === 0) return 'TBD';
     const mIdx = match.originalMatchIndex !== undefined ? match.originalMatchIndex : match.matchIndex;
     const feedingMatchIndex = mIdx * 2 + (isP1 ? 0 : 1);
-    const feedingMatch = rounds[match.roundIndex - 1]?.[feedingMatchIndex];
-    return feedingMatch ? `W${feedingMatch.matchNo}` : 'TBD';
+    const feedingMatch = processedRounds[match.roundIndex - 1]?.[feedingMatchIndex];
+    return feedingMatch && feedingMatch.matchNo != null ? `W${feedingMatch.matchNo}` : 'TBD';
   };
 
   const getMatchTooltip = (match) => {
@@ -608,6 +627,24 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
           <button className="btn btn-secondary btn-sm" onClick={() => handleZoom(1.15)}>Zoom +</button>
           <button className="btn btn-secondary btn-sm" onClick={() => handleZoom(0.85)}>Zoom -</button>
           <button className="btn btn-secondary btn-sm" onClick={handleResetZoom}>Reset View</button>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => exportBracketSvg({
+              divisionName,
+              courtNo,
+              processedRounds,
+              lines,
+              containerWidth,
+              columnHeight,
+              podium,
+              numSemiMatches,
+              getRoundHeader,
+              getFeedingPlaceholder
+            })}
+            title="Download crisp vector tie-sheet (SVG)"
+          >
+            Download SVG
+          </button>
           <button className="btn btn-primary btn-sm" onClick={handlePrint}>Print / Save PDF</button>
         </div>
       </div>
@@ -1014,7 +1051,7 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
                       </div>
 
                       {round.map((match) => {
-                        if (rIndex === 0 && !page.isFinals && match.status === 'walkover') return null;
+                        if (!page.isFinals && match.status === 'walkover') return null;
 
                         const flagCodeP1 = getFlagCode(match.p1);
                         const flagCodeP2 = getFlagCode(match.p2);
@@ -1256,6 +1293,7 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
           match={selectedMatch}
           onClose={() => setSelectedMatch(null)}
           onSave={handleSaveScore}
+          onClear={handleClearScore}
         />
       )}
     </div>

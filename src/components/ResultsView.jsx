@@ -1,7 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import BracketView from './BracketView';
+import kyorixLogo from '../assets/kyorix-logo.png';
 import { nocToIso } from '../utils/countries';
 import { EVENT_TYPES } from '../data/tournamentCategories';
+import { exportResultsCsv } from '../utils/downloadUtils';
 
 // Clean SVG Icons
 const TrophyIcon = () => (
@@ -265,6 +267,18 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
             <span style={{ padding: '0.25rem 0.6rem', borderRadius: '6px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', color: 'var(--text-muted)', fontWeight: '600' }}>
               {statsSummary.completedMatches}/{statsSummary.totalMatches} Matches ({statsSummary.matchPercent}%)
             </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => exportResultsCsv(
+                filteredDivisionStats,
+                selectedCourt === 'all' ? 'tournament_results' : `court_${selectedCourt}_results`
+              )}
+              disabled={filteredDivisionStats.length === 0}
+              title="Download medal standings and match progress as CSV (Excel compatible)"
+            >
+              Export Results CSV
+            </button>
           </div>
 
         {/* Tier & Event Filter Pills */}
@@ -335,7 +349,7 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
         ) : (
           <div>
             {/* Division Selector & View Mode Switcher Header Bar */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-color)' }}>
+            <div className="no-print" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-color)' }}>
               
               {/* Left: Division Dropdown & Status */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -506,6 +520,33 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
 
               {selectedDivision && viewMode === 'podium' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+                  <div className="print-only-header">
+                    <div className="print-header-category">
+                      <h2 style={{ margin: 0, fontSize: '1.45rem', color: 'var(--primary)', fontWeight: 'bold' }}>
+                        {selectedDivision.name}{selectedDivision.courtNo !== 'Unassigned' ? ` - Court ${selectedDivision.courtNo}` : ''} — Results &amp; Podium
+                      </h2>
+                    </div>
+                    <div className="print-header-brand">
+                      <img src={kyorixLogo} alt="Kyorix Sport Technology" className="print-company-logo" />
+                    </div>
+                  </div>
+
+                  <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => exportResultsCsv([selectedDivision], selectedDivision.name)}
+                    >
+                      Download Division CSV
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => window.print()}
+                    >
+                      Print / Save PDF
+                    </button>
+                  </div>
                   
                   {/* Medal Podium Section */}
                   {selectedDivision.podium ? (

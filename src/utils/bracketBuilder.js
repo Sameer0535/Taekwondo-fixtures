@@ -317,6 +317,42 @@ export function updateMatchScore(rounds, matchId, winnerId, score1, score2, winT
 }
 
 /**
+ * Clears a completed match result and resets any downstream matches that depended on it.
+ */
+export function clearMatchScore(rounds, matchId) {
+  const newRounds = JSON.parse(JSON.stringify(rounds));
+
+  let targetMatch = null;
+  let targetRoundIdx = -1;
+  let targetMatchIdx = -1;
+
+  for (let r = 0; r < newRounds.length; r++) {
+    const idx = newRounds[r].findIndex(m => m.id === matchId);
+    if (idx !== -1) {
+      targetMatch = newRounds[r][idx];
+      targetRoundIdx = r;
+      targetMatchIdx = idx;
+      break;
+    }
+  }
+
+  if (!targetMatch) return rounds;
+
+  targetMatch.winnerId = null;
+  targetMatch.score1 = null;
+  targetMatch.score2 = null;
+  targetMatch.winType = null;
+  targetMatch.roundScores = null;
+  targetMatch.status = 'pending';
+
+  clearSubsequentPath(newRounds, targetRoundIdx, targetMatchIdx);
+  rebuildBracketState(newRounds);
+  assignActiveMatchNumbers(newRounds);
+
+  return newRounds;
+}
+
+/**
  * Clears subsequent matches if a result was updated/changed.
  */
 function clearSubsequentPath(rounds, roundIdx, matchIdx) {
@@ -338,6 +374,7 @@ function clearSubsequentPath(rounds, roundIdx, matchIdx) {
     nextMatch.score1 = null;
     nextMatch.score2 = null;
     nextMatch.winType = null;
+    nextMatch.roundScores = null;
     nextMatch.status = 'pending';
 
     currentRoundIdx++;
@@ -398,7 +435,11 @@ export function rebuildBracketState(rounds) {
           match.winnerId = match.p2.id;
           match.status = 'walkover';
         } else if (!match.p1 && !match.p2) {
+          match.winnerId = null;
           match.status = 'walkover';
+        } else if (match.status === 'walkover') {
+          match.winnerId = null;
+          match.status = 'pending';
         }
       }
 
