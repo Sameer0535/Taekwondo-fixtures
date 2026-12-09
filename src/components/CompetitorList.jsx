@@ -41,7 +41,6 @@ function resolveValidSelection(targetEvent, targetTier, curSubCat, curGender, cu
 function CompetitorList({ 
   competitors, 
   setCompetitors, 
-  onLoadSamples, 
   onClearAll, 
   tournamentMode = 'official', 
   setTournamentMode, 
@@ -716,10 +715,6 @@ function CompetitorList({
               onClick={() => setShowBulkImport(!showBulkImport)}
             >
               {showBulkImport ? 'Hide Bulk Import' : 'Bulk Import (CSV/Paste)'}
-            </button>
-
-            <button className="btn btn-secondary" onClick={onLoadSamples}>
-              Reset with Sample Data
             </button>
             
             <button className="btn btn-danger btn-sm" onClick={onClearAll}>

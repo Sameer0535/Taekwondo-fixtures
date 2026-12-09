@@ -6,7 +6,6 @@ import ResultsView from './components/ResultsView';
 import AccessGateScreen from './components/AccessGateScreen';
 import AdminAccessPanel from './components/AdminAccessPanel';
 import { generateBracket } from './utils/bracketBuilder';
-import { SEED_DASARA_COMPETITORS, SEED_DASARA_BRACKETS } from './data/seedData';
 import { getCompetitorDivision, EVENT_TYPES } from './data/tournamentCategories';
 import { exportTournamentJson } from './utils/downloadUtils';
 import {
@@ -32,105 +31,104 @@ import {
 } from './utils/syncEngine';
 import './App.css';
 
-const SAMPLE_COMPETITORS = [
-  // === KYORUGI - REGULAR ===
-  // Division: Male Over 17 Under 68kg (5 players - tests walkovers & bye propagation)
-  { id: 'c1', name: 'Lee Dae-hoon', club: 'Seoul TKD', country: 'KOR', seed: 1, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 68kg', rank: '3rd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c2', name: 'Alexei Denisenko', club: 'Rostov Club', country: 'RUS', seed: 2, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 68kg', rank: '2nd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c3', name: 'Joel Gonzalez', club: 'Madrid High Performance', country: 'ESP', seed: 3, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 68kg', rank: '4th Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c4', name: 'Servet Tazegul', club: 'Istanbul Warriors', country: 'TUR', seed: 4, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 68kg', rank: '3rd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c5', name: 'Ahmad Abughaush', club: 'Amman Lions', country: 'JOR', seed: null, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 68kg', rank: '1st Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
+function isEmbeddedEvtMgr() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const host = (window.location.hostname || '').toLowerCase();
+    const path = window.location.pathname || '';
+    if (host.includes('tkdfixture')) return false;
+    if (/\/draws-app(\/|$)/i.test(path)) return true;
+    if (window.location.protocol === 'file:' && /draws-app/i.test(path)) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
 
-  // Division: Female Over 17 Under 57kg (4 players - perfect power of 2)
-  { id: 'c6', name: 'Jade Jones', club: 'Manchester Elite', country: 'GBR', seed: 1, gender: 'Female', ageCategory: 'Over 17', weightClass: 'Under 57kg', rank: '3rd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c7', name: 'Eva Calvo', club: 'Madrid High Performance', country: 'ESP', seed: 2, gender: 'Female', ageCategory: 'Over 17', weightClass: 'Under 57kg', rank: '2nd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c8', name: 'Hedaya Malak', club: 'Cairo TKD Academy', country: 'EGY', seed: 3, gender: 'Female', ageCategory: 'Over 17', weightClass: 'Under 57kg', rank: '1st Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c9', name: 'Kimia Alizadeh', club: 'Karaj Club', country: 'IRI', seed: 4, gender: 'Female', ageCategory: 'Over 17', weightClass: 'Under 57kg', rank: '2nd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
+const DEMO_COMPETITOR_NAME_SET = new Set([
+  'lee dae-hoon', 'alexei denisenko', 'joel gonzalez', 'servet tazegul', 'ahmad abughaush',
+  'jade jones', 'eva calvo', 'hedaya malak', 'kimia alizadeh', 'marc-andre', 'park tae-joon',
+  "vito dell'aquila", 'cheick sallah cisse', 'lutalo muhammad', 'milad beigi', 'albert gaun',
+  'aarav gupta', 'reyansh sharma', 'vivaan jain', 'atharv joshi',
+  'ananya singh', 'diya verma', 'myra patel', 'kavya nair',
+  'kabir rao', 'aditya mehta', 'rohan kapoor', 'arjun reddy',
+  'aryan & ishita', 'rishi & tanvi', 'dhruv & meera',
+  'chen wei', 'yuki saito', 'alex miller', 'ryan clark', 'liam davis',
+  'elena rostova', 'clara martin', 'maria rossi',
+  'david kim', 'kenji sato', 'lucas silva', 'chloe dupont', 'anna schmidt', 'sophie brown',
+  'tyler vance', 'leo sparks', 'mason reed', 'jordan lee', 'sam rivera', 'taylor swift'
+]);
 
-  // Division: Male Junior Under 59kg (3 players - tests single bye)
-  { id: 'c10', name: 'Marc-Andre', club: 'Montreal Peak', country: 'CAN', seed: 1, gender: 'Male', ageCategory: 'Junior', weightClass: 'Under 59kg', rank: '1st Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c11', name: 'Park Tae-joon', club: 'Incheon High', country: 'KOR', seed: 2, gender: 'Male', ageCategory: 'Junior', weightClass: 'Under 59kg', rank: '1st Poom', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c12', name: 'Vito Dell\'Aquila', club: 'Roma Warriors', country: 'ITA', seed: null, gender: 'Male', ageCategory: 'Junior', weightClass: 'Under 59kg', rank: '1st Poom', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
+function isDemoSeedCompetitor(c) {
+  if (!c) return false;
+  const id = String(c.id || '').trim().toLowerCase();
+  const athId = String(c.athleteId || '').trim().toLowerCase();
+  const name = String(c.name || '').trim().toLowerCase();
+  if (/^dasara_\d+$/i.test(id) || /^ind-5600\d+$/i.test(athId)) return true;
+  if (/^c\d+$/i.test(id) || /^(kf|pm|sk|brk|vt|g4)_/i.test(id) || /^c_large_/i.test(id)) return true;
+  if (/^ath-demo-/i.test(id) || /^ath-1082/i.test(athId) || id === 'ath-405901' || athId === 'ath-405901') return true;
+  if (DEMO_COMPETITOR_NAME_SET.has(name)) return true;
+  return false;
+}
 
-  // Division: Male Over 17 Under 80kg (4 players)
-  { id: 'c13', name: 'Cheick Sallah Cisse', club: 'Abidjan Elite', country: 'IND', seed: 1, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 80kg', rank: '4th Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c14', name: 'Lutalo Muhammad', club: 'London Academy', country: 'GBR', seed: 2, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 80kg', rank: '3rd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c15', name: 'Milad Beigi', club: 'Baku Warriors', country: 'IND', seed: 3, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 80kg', rank: '3rd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
-  { id: 'c16', name: 'Albert Gaun', club: 'Moscow Club', country: 'RUS', seed: 4, gender: 'Male', ageCategory: 'Over 17', weightClass: 'Under 80kg', rank: '2nd Dan', event: 'Kyorugi', categoryType: 'Regular', subCategory: 'Individual' },
+function stripDemoDataFromState(rawState) {
+  const norm = normalizeStateShape(rawState);
+  const realCompetitors = norm.competitors.filter(c => !isDemoSeedCompetitor(c));
+  if (realCompetitors.length === norm.competitors.length) {
+    return { state: norm, stripped: false };
+  }
 
-  // === KYORUGI - FRESHERS (Separate Divisions) ===
-  // Division: Male Children Under 22kg (Freshers)
-  { id: 'kf_c1', name: 'Aarav Gupta', club: 'Delhi TKD', country: 'IND', seed: 1, gender: 'Male', ageCategory: 'Children', weightClass: 'Under 22kg', rank: 'Yellow Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_c2', name: 'Reyansh Sharma', club: 'Mumbai TKD', country: 'IND', seed: 2, gender: 'Male', ageCategory: 'Children', weightClass: 'Under 22kg', rank: 'Yellow Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_c3', name: 'Vivaan Jain', club: 'Bangalore Center', country: 'IND', seed: null, gender: 'Male', ageCategory: 'Children', weightClass: 'Under 22kg', rank: 'Green Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_c4', name: 'Atharv Joshi', club: 'Pune TKD', country: 'IND', seed: null, gender: 'Male', ageCategory: 'Children', weightClass: 'Under 22kg', rank: 'Yellow Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
+  const realIdSet = new Set(realCompetitors.map(c => c.id).filter(Boolean));
+  const cleanedBrackets = {};
+  const cleanedBracketTs = {};
+  Object.entries(norm.brackets || {}).forEach(([divId, rounds]) => {
+    if (!Array.isArray(rounds)) return;
+    let hasDemo = false;
+    let hasReal = false;
+    rounds.forEach(round => {
+      if (!Array.isArray(round)) return;
+      round.forEach(m => {
+        if (m?.p1) {
+          if (isDemoSeedCompetitor(m.p1)) hasDemo = true;
+          else if (realIdSet.has(m.p1.id)) hasReal = true;
+        }
+        if (m?.p2) {
+          if (isDemoSeedCompetitor(m.p2)) hasDemo = true;
+          else if (realIdSet.has(m.p2.id)) hasReal = true;
+        }
+      });
+    });
+    if (!hasDemo || hasReal) {
+      cleanedBrackets[divId] = rounds;
+      if (norm.bracketUpdatedAt?.[divId]) {
+        cleanedBracketTs[divId] = norm.bracketUpdatedAt[divId];
+      }
+    }
+  });
 
-  // Division: Female Sub Junior Under 24kg (Freshers)
-  { id: 'kf_sj1', name: 'Ananya Singh', club: 'Delhi TKD', country: 'IND', seed: 1, gender: 'Female', ageCategory: 'Sub Junior', weightClass: 'Under 24kg', rank: 'Green Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_sj2', name: 'Diya Verma', club: 'Jaipur TKD', country: 'IND', seed: 2, gender: 'Female', ageCategory: 'Sub Junior', weightClass: 'Under 24kg', rank: 'Yellow Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_sj3', name: 'Myra Patel', club: 'Ahmedabad Strikers', country: 'IND', seed: null, gender: 'Female', ageCategory: 'Sub Junior', weightClass: 'Under 24kg', rank: 'Yellow Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_sj4', name: 'Kavya Nair', club: 'Kerala TKD', country: 'IND', seed: null, gender: 'Female', ageCategory: 'Sub Junior', weightClass: 'Under 24kg', rank: 'Green Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-
-  // Division: Male Cadet Under 45kg (Freshers)
-  { id: 'kf_cd1', name: 'Kabir Rao', club: 'Hyderabad Center', country: 'IND', seed: 1, gender: 'Male', ageCategory: 'Cadet', weightClass: 'Under 45kg', rank: 'Blue Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_cd2', name: 'Aditya Mehta', club: 'Mumbai TKD', country: 'IND', seed: 2, gender: 'Male', ageCategory: 'Cadet', weightClass: 'Under 45kg', rank: 'Green Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_cd3', name: 'Rohan Kapoor', club: 'Chandigarh TKD', country: 'IND', seed: null, gender: 'Male', ageCategory: 'Cadet', weightClass: 'Under 45kg', rank: 'Blue Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'kf_cd4', name: 'Arjun Reddy', club: 'Bangalore Center', country: 'IND', seed: null, gender: 'Male', ageCategory: 'Cadet', weightClass: 'Under 45kg', rank: 'Red Belt', event: 'Kyorugi', categoryType: 'Freshers', subCategory: 'Individual' },
-
-  // === POOMSAE - FRESHERS & REGULAR ===
-  // Freshers: Mix Pair Children
-  { id: 'pm_f1', name: 'Aryan & Ishita', club: 'KTA', country: 'IND', seed: 1, gender: 'Mix Pair', ageCategory: 'Children', weightClass: 'Mix Pair', rank: '1st Poom', event: 'Poomsae', categoryType: 'Freshers', subCategory: 'Recognised Mix Pair' },
-  { id: 'pm_f2', name: 'Rishi & Tanvi', club: 'Prince Tkd', country: 'IND', seed: 2, gender: 'Mix Pair', ageCategory: 'Children', weightClass: 'Mix Pair', rank: '1st Poom', event: 'Poomsae', categoryType: 'Freshers', subCategory: 'Recognised Mix Pair' },
-  { id: 'pm_f3', name: 'Dhruv & Meera', club: 'Dominant', country: 'IND', seed: null, gender: 'Mix Pair', ageCategory: 'Children', weightClass: 'Mix Pair', rank: '1st Poom', event: 'Poomsae', categoryType: 'Freshers', subCategory: 'Recognised Mix Pair' },
-
-  // Regular: Female Junior II (Under 15 Years) Recognised Individual
-  { id: 'pm_r1', name: 'Chen Wei', club: 'Taipei Elite', country: 'TPE', seed: 1, gender: 'Female', ageCategory: 'Junior II (Under 15 Years)', weightClass: 'Individual', rank: '2nd Poom', event: 'Poomsae', categoryType: 'Regular', subCategory: 'Recognised Individual' },
-  { id: 'pm_r2', name: 'Yuki Saito', club: 'Tokyo Academy', country: 'JPN', seed: 2, gender: 'Female', ageCategory: 'Junior II (Under 15 Years)', weightClass: 'Individual', rank: '2nd Poom', event: 'Poomsae', categoryType: 'Regular', subCategory: 'Recognised Individual' },
-  { id: 'pm_r3', name: 'Sunita Rao', club: 'KTA', country: 'IND', seed: null, gender: 'Female', ageCategory: 'Junior II (Under 15 Years)', weightClass: 'Individual', rank: '1st Poom', event: 'Poomsae', categoryType: 'Regular', subCategory: 'Recognised Individual' },
-
-  // === SPEED KICKING ===
-  // Freshers: Junior Male Front Kick
-  { id: 'sk_f1', name: 'Alex Miller', club: 'London Academy', country: 'GBR', seed: 1, gender: 'Male', ageCategory: 'Junior', weightClass: 'Front Kick', rank: '1st Dan', event: 'Speed Kicking', categoryType: 'Freshers', subCategory: 'Front Kick' },
-  { id: 'sk_f2', name: 'Ryan Clark', club: 'Manchester Elite', country: 'GBR', seed: 2, gender: 'Male', ageCategory: 'Junior', weightClass: 'Front Kick', rank: '1st Dan', event: 'Speed Kicking', categoryType: 'Freshers', subCategory: 'Front Kick' },
-  { id: 'sk_f3', name: 'Liam Davis', club: 'Dublin TKD', country: 'IRL', seed: null, gender: 'Male', ageCategory: 'Junior', weightClass: 'Front Kick', rank: '1st Dan', event: 'Speed Kicking', categoryType: 'Freshers', subCategory: 'Front Kick' },
-
-  // Regular: Female Over 17 Round House Kick
-  { id: 'sk_r1', name: 'Elena Rostova', club: 'Moscow Club', country: 'RUS', seed: 1, gender: 'Female', ageCategory: 'Over 17', weightClass: 'Round House Kick', rank: '3rd Dan', event: 'Speed Kicking', categoryType: 'Regular', subCategory: 'Round House Kick' },
-  { id: 'sk_r2', name: 'Clara Martin', club: 'Paris Elite', country: 'FRA', seed: 2, gender: 'Female', ageCategory: 'Over 17', weightClass: 'Round House Kick', rank: '2nd Dan', event: 'Speed Kicking', categoryType: 'Regular', subCategory: 'Round House Kick' },
-  { id: 'sk_r3', name: 'Maria Rossi', club: 'Roma Warriors', country: 'ITA', seed: null, gender: 'Female', ageCategory: 'Over 17', weightClass: 'Round House Kick', rank: '2nd Dan', event: 'Speed Kicking', categoryType: 'Regular', subCategory: 'Round House Kick' },
-
-  // === BREAKING (E-BREAKING) ===
-  // Freshers: Male Cadet Knife Hand
-  { id: 'brk_f1', name: 'David Kim', club: 'Seoul TKD', country: 'KOR', seed: 1, gender: 'Male', ageCategory: 'Cadet', weightClass: 'Knife Hand', rank: '1st Poom', event: 'Breaking', categoryType: 'Freshers', subCategory: 'Knife Hand' },
-  { id: 'brk_f2', name: 'Kenji Sato', club: 'Osaka Center', country: 'JPN', seed: 2, gender: 'Male', ageCategory: 'Cadet', weightClass: 'Knife Hand', rank: '1st Poom', event: 'Breaking', categoryType: 'Freshers', subCategory: 'Knife Hand' },
-  { id: 'brk_f3', name: 'Lucas Silva', club: 'Rio Club', country: 'BRA', seed: null, gender: 'Male', ageCategory: 'Cadet', weightClass: 'Knife Hand', rank: '1st Poom', event: 'Breaking', categoryType: 'Freshers', subCategory: 'Knife Hand' },
-
-  // Regular: Female Junior Side Kick
-  { id: 'brk_r1', name: 'Chloe Dupont', club: 'Lyon TKD', country: 'FRA', seed: 1, gender: 'Female', ageCategory: 'Junior', weightClass: 'Side Kick', rank: '2nd Dan', event: 'Breaking', categoryType: 'Regular', subCategory: 'Side Kick' },
-  { id: 'brk_r2', name: 'Anna Schmidt', club: 'Berlin TKD', country: 'GER', seed: 2, gender: 'Female', ageCategory: 'Junior', weightClass: 'Side Kick', rank: '2nd Dan', event: 'Breaking', categoryType: 'Regular', subCategory: 'Side Kick' },
-  { id: 'brk_r3', name: 'Sophie Brown', club: 'London Academy', country: 'GBR', seed: null, gender: 'Female', ageCategory: 'Junior', weightClass: 'Side Kick', rank: '1st Dan', event: 'Breaking', categoryType: 'Regular', subCategory: 'Side Kick' },
-
-  // === VIRTUAL TAEKWONDO ===
-  // Freshers: Male Junior Individual
-  { id: 'vt_f1', name: 'Tyler Vance', club: 'Cyber TKD', country: 'USA', seed: 1, gender: 'Male', ageCategory: 'Junior', weightClass: 'Individual', rank: '1st Dan', event: 'Virtual Taekwondo', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'vt_f2', name: 'Leo Sparks', club: 'Virtua Sports', country: 'KOR', seed: 2, gender: 'Male', ageCategory: 'Junior', weightClass: 'Individual', rank: '1st Dan', event: 'Virtual Taekwondo', categoryType: 'Freshers', subCategory: 'Individual' },
-  { id: 'vt_f3', name: 'Mason Reed', club: 'Pixel Strikers', country: 'IND', seed: null, gender: 'Male', ageCategory: 'Junior', weightClass: 'Individual', rank: '1st Dan', event: 'Virtual Taekwondo', categoryType: 'Freshers', subCategory: 'Individual' },
-
-  // Regular: Mix Gender Senior Individual
-  { id: 'vt_r1', name: 'Jordan Lee', club: 'Meta Fighters', country: 'KOR', seed: 1, gender: 'Mix Gender', ageCategory: 'Senior', weightClass: 'Mix Gender', rank: '3rd Dan', event: 'Virtual Taekwondo', categoryType: 'Regular', subCategory: 'Mix Gender' },
-  { id: 'vt_r2', name: 'Sam Rivera', club: 'Holo TKD', country: 'MEX', seed: 2, gender: 'Mix Gender', ageCategory: 'Senior', weightClass: 'Mix Gender', rank: '2nd Dan', event: 'Virtual Taekwondo', categoryType: 'Regular', subCategory: 'Mix Gender' },
-  { id: 'vt_r3', name: 'Taylor Swift', club: 'Virtual Arena', country: 'USA', seed: null, gender: 'Mix Gender', ageCategory: 'Senior', weightClass: 'Mix Gender', rank: '2nd Dan', event: 'Virtual Taekwondo', categoryType: 'Regular', subCategory: 'Mix Gender' }
-];
+  return {
+    stripped: true,
+    state: normalizeStateShape({
+      ...norm,
+      competitors: realCompetitors,
+      brackets: cleanedBrackets,
+      bracketUpdatedAt: cleanedBracketTs
+    })
+  };
+}
 
 function buildSeedState(roomId) {
   const existing = loadRoomFromLocalStorage(roomId);
   if (existing) {
-    return existing;
+    const { state, stripped } = stripDemoDataFromState(existing);
+    if (stripped) {
+      saveRoomToLocalStorage(roomId, state);
+    }
+    return state;
   }
-  // Initial seed has timestamp 0 so any live remote room data always wins on first join
-  const initial = normalizeStateShape({
-    competitors: [...SEED_DASARA_COMPETITORS, ...SAMPLE_COMPETITORS],
-    brackets: { ...SEED_DASARA_BRACKETS },
+  const empty = normalizeStateShape({
+    competitors: [],
+    brackets: {},
     divisionCourts: {},
     totalCourts: 4,
     tournamentMode: 'official',
@@ -140,8 +138,8 @@ function buildSeedState(roomId) {
     courtUpdatedAt: {},
     settingsUpdatedAt: 0
   });
-  saveRoomToLocalStorage(roomId, initial);
-  return initial;
+  saveRoomToLocalStorage(roomId, empty);
+  return empty;
 }
 
 function getLatestStateTimestamp(state) {
@@ -171,8 +169,9 @@ function FixturesWorkspace({
   const [roomId, setRoomId] = useState(() => getInitialRoomId());
   const [tournamentState, setTournamentState] = useState(() => buildSeedState(getInitialRoomId()));
 
+  const embeddedMode = isEmbeddedEvtMgr();
   // Sync UI state
-  const [syncStatus, setSyncStatus] = useState('syncing'); // 'synced' | 'syncing' | 'local' | 'error'
+  const [syncStatus, setSyncStatus] = useState(() => (embeddedMode ? 'synced' : 'syncing')); // 'synced' | 'syncing' | 'local' | 'error'
   const [syncStorageMode, setSyncStorageMode] = useState('relay'); // 'kv' | 'relay' | 'local'
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [showSyncModal, setShowSyncModal] = useState(false);
@@ -193,7 +192,7 @@ function FixturesWorkspace({
 
   const [activeTab, setActiveTab] = useState('brackets');
   const [regenerateToast, setRegenerateToast] = useState(null);
-  const [selectedDivisionId, setSelectedDivisionId] = useState('Male_Dasara_Under_56kg');
+  const [selectedDivisionId, setSelectedDivisionId] = useState('');
 
   // Filter state for Divisions tab and Brackets tab (auto-follows tournamentMode: Official=Regular, Group-4=Freshers)
   const [divFilterTier, setDivFilterTier] = useState(() => (tournamentMode === 'group4' ? 'Freshers' : 'Regular')); // 'all' | 'Regular' | 'Freshers'
@@ -315,7 +314,9 @@ function FixturesWorkspace({
     stateRef.current = next;
     setTournamentState(next);
     broadcastLocalUpdate(next, roomId);
-    scheduleServerPush(roomId, immediatePush);
+    if (!isEmbeddedEvtMgr()) {
+      scheduleServerPush(roomId, immediatePush);
+    }
   }, [roomId, broadcastLocalUpdate, scheduleServerPush]);
 
   // Pull from server and merge without echoing back
@@ -397,9 +398,44 @@ function FixturesWorkspace({
     }
 
     // 2. Fallback localStorage & postMessage listeners (same-device & EvtMgr iframe)
-    const reloadFromLocal = () => {
-      const stored = loadRoomFromLocalStorage(roomId);
-      if (!stored) return;
+    const reloadFromLocal = (incomingPayload = null) => {
+      if (isEmbeddedEvtMgr() && incomingPayload) {
+        const now = Date.now();
+        const prev = stateRef.current;
+        const nextComps = Array.isArray(incomingPayload.competitors)
+          ? incomingPayload.competitors.filter(c => !isDemoSeedCompetitor(c))
+          : null;
+        const nextBrks = (incomingPayload.brackets && typeof incomingPayload.brackets === 'object')
+          ? incomingPayload.brackets
+          : null;
+        const nextCourts = (incomingPayload.courts && typeof incomingPayload.courts === 'object')
+          ? incomingPayload.courts
+          : null;
+        const candidate = normalizeStateShape({
+          ...prev,
+          competitors: nextComps !== null ? nextComps : prev.competitors,
+          brackets: nextBrks !== null ? nextBrks : prev.brackets,
+          divisionCourts: nextCourts !== null ? nextCourts : prev.divisionCourts,
+          competitorsUpdatedAt: nextComps !== null ? now : prev.competitorsUpdatedAt
+        });
+        if (!statesDeepEqual(prev, candidate)) {
+          saveRoomToLocalStorage(roomId, candidate);
+          stateRef.current = candidate;
+          setTournamentState(candidate);
+        }
+        return;
+      }
+
+      const rawStored = loadRoomFromLocalStorage(roomId);
+      if (!rawStored) return;
+      const { state: stored } = stripDemoDataFromState(rawStored);
+      if (isEmbeddedEvtMgr()) {
+        if (!statesDeepEqual(stateRef.current, stored)) {
+          stateRef.current = stored;
+          setTournamentState(stored);
+        }
+        return;
+      }
       const { merged, changed } = mergeTournamentState(stateRef.current, stored);
       if (changed) {
         stateRef.current = merged;
@@ -429,8 +465,10 @@ function FixturesWorkspace({
         return;
       }
       if (e.data.type === 'TKD_RELOAD_BRACKETS' || e.data.type === 'TKD_SYNC_ROSTER' || e.data.type === 'TKD_DRAWS_RELOAD') {
-        reloadFromLocal();
-        pullFromServer(roomId, true);
+        reloadFromLocal(e.data);
+        if (!isEmbeddedEvtMgr()) {
+          pullFromServer(roomId, true);
+        }
       }
     };
 
@@ -452,11 +490,16 @@ function FixturesWorkspace({
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        pullFromServer(roomId, false);
+        if (isEmbeddedEvtMgr()) {
+          reloadFromLocal();
+        } else {
+          pullFromServer(roomId, false);
+        }
       }
     };
 
     const handleOnline = () => {
+      if (isEmbeddedEvtMgr()) return;
       if (hasPendingPushRef.current) {
         flushPushToServer(roomId);
       } else {
@@ -475,18 +518,24 @@ function FixturesWorkspace({
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    // 3. Initial pull on mount / room switch
-    pullFromServer(roomId, true);
+    const isEmbedded = isEmbeddedEvtMgr();
+    let pollInterval = null;
+    if (!isEmbedded) {
+      // 3. Initial pull on mount / room switch (standalone mode only; EvtMgr hosts sync when embedded)
+      pullFromServer(roomId, true);
 
-    // 4. Periodic live sync poll (every 2.5s when visible)
-    const pollInterval = setInterval(() => {
-      if (document.visibilityState === 'visible' && !isPushingRef.current) {
-        pullFromServer(roomId, false);
-      }
-    }, 2500);
+      // 4. Periodic live sync poll (every 2.5s when visible)
+      pollInterval = setInterval(() => {
+        if (document.visibilityState === 'visible' && !isPushingRef.current) {
+          pullFromServer(roomId, false);
+        }
+      }, 2500);
+    } else {
+      setSyncStatus('synced');
+    }
 
     return () => {
-      clearInterval(pollInterval);
+      if (pollInterval) clearInterval(pollInterval);
       clearTimeout(pushTimerRef.current);
       if (bc) {
         bc.close();
@@ -666,11 +715,7 @@ function FixturesWorkspace({
     const filteredIds = filteredDivisionsList.map(d => d.id);
     if (filteredIds.length > 0) {
       if (!selectedDivisionId || !filteredIds.includes(selectedDivisionId)) {
-        if (filteredIds.includes('Male_Dasara_Under_56kg')) {
-          setSelectedDivisionId('Male_Dasara_Under_56kg');
-        } else {
-          setSelectedDivisionId(filteredIds[0]);
-        }
+        setSelectedDivisionId(filteredIds[0]);
       }
     } else {
       const allKeys = Object.keys(divisions);
@@ -758,29 +803,6 @@ function FixturesWorkspace({
         }
       }
       setSelectedDivisionId('');
-    }
-  };
-
-  const handleLoadSampleData = () => {
-    if (window.confirm('Load sample competitors with separate Regular and Freshers divisions? (This will reset current data)')) {
-      const now = Date.now();
-      const samples = [...SEED_DASARA_COMPETITORS, ...SAMPLE_COMPETITORS];
-      const sampleBrackets = { ...SEED_DASARA_BRACKETS };
-      const bracketTs = {};
-      Object.keys(sampleBrackets).forEach(k => { bracketTs[k] = now; });
-
-      applyLocalMutation(prev => ({
-        ...prev,
-        competitors: samples,
-        brackets: sampleBrackets,
-        divisionCourts: {},
-        resetAt: now,
-        competitorsUpdatedAt: now,
-        bracketUpdatedAt: bracketTs,
-        courtUpdatedAt: {},
-        settingsUpdatedAt: now
-      }), { immediatePush: true });
-      setSelectedDivisionId(tournamentMode === 'group4' ? '' : 'Male_Dasara_Under_56kg');
     }
   };
 
@@ -916,33 +938,33 @@ function FixturesWorkspace({
 
       <header className="app-header no-print">
         <div className="brand-section" onClick={() => setActiveTab('competitors')} style={{ cursor: 'pointer' }} title="Kyorix Tournament Manager">
-          <img 
-            src={kyorixLogo} 
-            alt="Kyorix" 
-            className="brand-logo" 
+          <img
+            src={kyorixLogo}
+            alt="Kyorix"
+            className="brand-logo"
           />
         </div>
 
         <nav className="nav-tabs">
-          <button 
+          <button
             className={`nav-tab ${activeTab === 'competitors' ? 'active' : ''}`}
             onClick={() => setActiveTab('competitors')}
           >
             Competitors
           </button>
-          <button 
+          <button
             className={`nav-tab ${activeTab === 'divisions' ? 'active' : ''}`}
             onClick={() => setActiveTab('divisions')}
           >
             Divisions ({totalDivCount})
           </button>
-          <button 
+          <button
             className={`nav-tab ${activeTab === 'brackets' ? 'active' : ''}`}
             onClick={() => setActiveTab('brackets')}
           >
             Brackets
           </button>
-          <button 
+          <button
             className={`nav-tab ${activeTab === 'results' ? 'active' : ''}`}
             onClick={() => setActiveTab('results')}
           >
@@ -970,10 +992,9 @@ function FixturesWorkspace({
 
       <main className="container">
         {activeTab === 'competitors' && (
-          <CompetitorList 
-            competitors={competitors} 
-            setCompetitors={setCompetitors} 
-            onLoadSamples={handleLoadSampleData}
+          <CompetitorList
+            competitors={competitors}
+            setCompetitors={setCompetitors}
             onClearAll={handleClearAllData}
             tournamentMode={tournamentMode}
             setTournamentMode={handleSetTournamentMode}
@@ -990,7 +1011,7 @@ function FixturesWorkspace({
                 <span style={{ fontSize: '0.75rem', opacity: 0.8 }}>(Same academy players separated)</span>
               </div>
             )}
-            
+
             <div className="card-title" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>Active Divisions ({totalDivCount})</span>
               <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.75rem' }} className="no-print">
@@ -1004,22 +1025,22 @@ function FixturesWorkspace({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', marginTop: '0.5rem', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-color)' }}>
               <div className="filter-pills-container">
                 <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Tier:</span>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`filter-pill ${divFilterTier === 'all' ? 'active' : ''}`}
                   onClick={() => setDivFilterTier('all')}
                 >
                   All ({totalDivCount})
                 </button>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`filter-pill ${divFilterTier === 'Regular' ? 'active-blue' : ''}`}
                   onClick={() => setDivFilterTier('Regular')}
                 >
                   Regular ({regularDivCount})
                 </button>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`filter-pill ${divFilterTier === 'Freshers' ? 'active-green' : ''}`}
                   onClick={() => setDivFilterTier('Freshers')}
                 >
@@ -1031,8 +1052,8 @@ function FixturesWorkspace({
 
               <div className="filter-pills-container">
                 <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Event:</span>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`filter-pill ${divFilterEvent === 'all' ? 'active' : ''}`}
                   onClick={() => setDivFilterEvent('all')}
                 >
@@ -1042,9 +1063,9 @@ function FixturesWorkspace({
                   const count = Object.values(divisions).filter(d => (d.event || 'Kyorugi') === ev).length;
                   if (count === 0 && divFilterEvent !== ev) return null;
                   return (
-                    <button 
+                    <button
                       key={ev}
-                      type="button" 
+                      type="button"
                       className={`filter-pill ${divFilterEvent === ev ? 'active' : ''}`}
                       onClick={() => setDivFilterEvent(ev)}
                     >
@@ -1054,7 +1075,7 @@ function FixturesWorkspace({
                 })}
               </div>
             </div>
-            
+
             <div className="table-container">
               <table className="custom-table">
                 <thead>
@@ -1115,8 +1136,8 @@ function FixturesWorkspace({
                           </td>
                           <td className="no-print" style={{ textAlign: 'right' }}>
                             <div style={{ display: 'inline-flex', gap: '0.5rem' }}>
-                              <button 
-                                className="btn btn-secondary btn-sm" 
+                              <button
+                                className="btn btn-secondary btn-sm"
                                 onClick={() => {
                                   const isAlreadyGenerated = !!brackets[div.id];
                                   handleGenerateBracket(div.id);
@@ -1133,7 +1154,7 @@ function FixturesWorkspace({
                                 {brackets[div.id] ? 'Regenerate' : 'Generate'}
                               </button>
                               {brackets[div.id] && (
-                                <button 
+                                <button
                                   className="btn btn-primary btn-sm"
                                   onClick={() => {
                                     setSelectedDivisionId(div.id);
@@ -1162,22 +1183,22 @@ function FixturesWorkspace({
             <div className="no-print" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-color)' }}>
               <div className="filter-pills-container">
                 <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Tier:</span>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`filter-pill ${divFilterTier === 'all' ? 'active' : ''}`}
                   onClick={() => setDivFilterTier('all')}
                 >
                   All ({totalDivCount})
                 </button>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`filter-pill ${divFilterTier === 'Regular' ? 'active-blue' : ''}`}
                   onClick={() => setDivFilterTier('Regular')}
                 >
                   Regular ({regularDivCount})
                 </button>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`filter-pill ${divFilterTier === 'Freshers' ? 'active-green' : ''}`}
                   onClick={() => setDivFilterTier('Freshers')}
                 >
@@ -1189,8 +1210,8 @@ function FixturesWorkspace({
 
               <div className="filter-pills-container">
                 <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Event:</span>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`filter-pill ${divFilterEvent === 'all' ? 'active' : ''}`}
                   onClick={() => setDivFilterEvent('all')}
                 >
@@ -1200,9 +1221,9 @@ function FixturesWorkspace({
                   const count = Object.values(divisions).filter(d => (d.event || 'Kyorugi') === ev).length;
                   if (count === 0 && divFilterEvent !== ev) return null;
                   return (
-                    <button 
+                    <button
                       key={ev}
-                      type="button" 
+                      type="button"
                       className={`filter-pill ${divFilterEvent === ev ? 'active' : ''}`}
                       onClick={() => setDivFilterEvent(ev)}
                     >
@@ -1223,7 +1244,7 @@ function FixturesWorkspace({
                 <span>{selectedDivisionId && divisions[selectedDivisionId] ? divisions[selectedDivisionId].name : 'Bracket Viewer'}</span>
               </div>
 
-              <select 
+              <select
                 value={selectedDivisionId}
                 onChange={(e) => setSelectedDivisionId(e.target.value)}
                 className="form-control"
@@ -1249,9 +1270,9 @@ function FixturesWorkspace({
                   </optgroup>
                 )}
               </select>
-              
+
               {selectedDivisionId && !brackets[selectedDivisionId] && (
-                <button 
+                <button
                   className="btn btn-primary btn-sm"
                   onClick={() => handleGenerateBracket(selectedDivisionId)}
                   disabled={(divisions[selectedDivisionId]?.count || 0) < 2}
@@ -1262,7 +1283,7 @@ function FixturesWorkspace({
             </div>
 
             {selectedDivisionId && brackets[selectedDivisionId] ? (
-              <BracketView 
+              <BracketView
                 divisionId={selectedDivisionId}
                 divisionName={divisions[selectedDivisionId]?.name}
                 courtNo={divisionCourts[selectedDivisionId]}
@@ -1272,8 +1293,8 @@ function FixturesWorkspace({
               />
             ) : (
               <div style={{ textAlign: 'center', padding: '4rem', color: 'var(--text-muted)' }}>
-                {selectedDivisionId 
-                  ? "This division has no generated bracket. Click 'Generate Bracket' above." 
+                {selectedDivisionId
+                  ? "This division has no generated bracket. Click 'Generate Bracket' above."
                   : "Please select a division to view its bracket."}
               </div>
             )}
@@ -1407,20 +1428,6 @@ function stripKeyParamFromUrl() {
   } catch {
     // ignore
   }
-}
-
-function isEmbeddedEvtMgr() {
-  if (typeof window === 'undefined') return false;
-  try {
-    const host = (window.location.hostname || '').toLowerCase();
-    const path = window.location.pathname || '';
-    if (host.includes('tkdfixture')) return false;
-    if (/\/draws-app(\/|$)/i.test(path)) return true;
-    if (window.location.protocol === 'file:' && /draws-app/i.test(path)) return true;
-  } catch {
-    // ignore
-  }
-  return false;
 }
 
 function App() {
@@ -1577,7 +1584,7 @@ function App() {
         accessRemainingMs={null}
         isExpiringSoon={false}
         accessOfflineNotice=""
-        onSwitchKey={() => {}}
+        onSwitchKey={() => { }}
       />
     );
   }
