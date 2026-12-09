@@ -122,33 +122,6 @@ const SAMPLE_COMPETITORS = [
   { id: 'vt_r3', name: 'Taylor Swift', club: 'Virtual Arena', country: 'USA', seed: null, gender: 'Mix Gender', ageCategory: 'Senior', weightClass: 'Mix Gender', rank: '2nd Dan', event: 'Virtual Taekwondo', categoryType: 'Regular', subCategory: 'Mix Gender' }
 ];
 
-const SAMPLE_GROUP4_COMPETITORS = [
-  // Male U-10 (10 players -> 3 groups of max 4 players)
-  { id: 'g4_1', name: 'Rahul Sharma', club: 'Delhi TKD', country: 'IND', seed: 1, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_2', name: 'Aarav Patel', club: 'Mumbai TKD', country: 'IND', seed: 2, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Green Belt' },
-  { id: 'g4_3', name: 'Kabir Singh', club: 'Punjab Academy', country: 'IND', seed: 3, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_4', name: 'Vivaan Joshi', club: 'Delhi TKD', country: 'IND', seed: 4, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Blue Belt' },
-  { id: 'g4_5', name: 'Rohan Gupta', club: 'Bangalore Center', country: 'IND', seed: null, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_6', name: 'Aditya Verma', club: 'Pune TKD', country: 'IND', seed: null, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Green Belt' },
-  { id: 'g4_7', name: 'Arjun Mehta', club: 'Jaipur TKD', country: 'IND', seed: null, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_8', name: 'Reyansh Deshmukh', club: 'Nagpur Club', country: 'IND', seed: null, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Green Belt' },
-  { id: 'g4_9', name: 'Atharv Kulkarni', club: 'Nashik Academy', country: 'IND', seed: null, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_10', name: 'Vihaan Saxena', club: 'Lucknow Center', country: 'IND', seed: null, gender: 'Male', ageCategory: 'U-10', weightClass: '', rank: 'Blue Belt' },
-
-  // Female U-8 (8 players -> 2 groups of 4 players)
-  { id: 'g4_11', name: 'Ananya Roy', club: 'Kolkata Strikers', country: 'IND', seed: 1, gender: 'Female', ageCategory: 'U-8', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_12', name: 'Diya Kumar', club: 'Chennai Lions', country: 'IND', seed: 2, gender: 'Female', ageCategory: 'U-8', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_13', name: 'Sanya Malhotra', club: 'Delhi TKD', country: 'IND', seed: 3, gender: 'Female', ageCategory: 'U-8', weightClass: '', rank: 'Green Belt' },
-  { id: 'g4_14', name: 'Myra Kapoor', club: 'Mumbai TKD', country: 'IND', seed: 4, gender: 'Female', ageCategory: 'U-8', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_15', name: 'Isha Bhatia', club: 'Chandigarh TKD', country: 'IND', seed: null, gender: 'Female', ageCategory: 'U-8', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_16', name: 'Kavya Sharma', club: 'Agra Strikers', country: 'IND', seed: null, gender: 'Female', ageCategory: 'U-8', weightClass: '', rank: 'Green Belt' },
-  { id: 'g4_17', name: 'Riya Sen', club: 'Ranchi Center', country: 'IND', seed: null, gender: 'Female', ageCategory: 'U-8', weightClass: '', rank: 'Yellow Belt' },
-  { id: 'g4_18', name: 'Avani Reddy', club: 'Hyderabad Center', country: 'IND', seed: null, gender: 'Female', ageCategory: 'U-8', weightClass: '', rank: 'Yellow Belt' }
-];
-
-const OFFICIAL_SAMPLE_IDS = new Set([...SEED_DASARA_COMPETITORS, ...SAMPLE_COMPETITORS].map(c => c.id));
-const GROUP4_SAMPLE_IDS = new Set(SAMPLE_GROUP4_COMPETITORS.map(c => c.id));
-
 function buildSeedState(roomId) {
   const existing = loadRoomFromLocalStorage(roomId);
   if (existing) {
@@ -222,9 +195,17 @@ function FixturesWorkspace({
   const [regenerateToast, setRegenerateToast] = useState(null);
   const [selectedDivisionId, setSelectedDivisionId] = useState('Male_Dasara_Under_56kg');
 
-  // Filter state for Divisions tab and Brackets tab
-  const [divFilterTier, setDivFilterTier] = useState('all'); // 'all' | 'Regular' | 'Freshers'
+  // Filter state for Divisions tab and Brackets tab (auto-follows tournamentMode: Official=Regular, Group-4=Freshers)
+  const [divFilterTier, setDivFilterTier] = useState(() => (tournamentMode === 'group4' ? 'Freshers' : 'Regular')); // 'all' | 'Regular' | 'Freshers'
   const [divFilterEvent, setDivFilterEvent] = useState('all'); // 'all' | Event Name
+  const prevTournamentModeRef = useRef(tournamentMode);
+
+  useEffect(() => {
+    if (prevTournamentModeRef.current !== tournamentMode) {
+      prevTournamentModeRef.current = tournamentMode;
+      setDivFilterTier(tournamentMode === 'group4' ? 'Freshers' : 'Regular');
+    }
+  }, [tournamentMode]);
 
   // Broadcast to same-device tabs & parent/opener frames
   const broadcastLocalUpdate = useCallback((nextState, targetRoom) => {
@@ -244,9 +225,16 @@ function FixturesWorkspace({
     }
 
     if (typeof window !== 'undefined') {
+      const isClearState = Boolean(
+        Number(nextState.resetAt) > 0 &&
+        Array.isArray(nextState.competitors) &&
+        nextState.competitors.length === 0 &&
+        Object.keys(nextState.brackets || {}).length === 0
+      );
       const payload = {
         type: 'TKD_DRAWS_UPDATED',
         room: targetRoom,
+        clearAll: isClearState,
         competitors: nextState.competitors,
         brackets: nextState.brackets,
         courts: nextState.divisionCourts
@@ -421,6 +409,25 @@ function FixturesWorkspace({
 
     const handleMessage = (e) => {
       if (!e || !e.data) return;
+      if (e.data.type === 'TKD_CLEAR_ALL_DATA' || e.data.clearAll === true) {
+        const now = Date.now();
+        const cleared = normalizeStateShape({
+          ...stateRef.current,
+          competitors: [],
+          brackets: {},
+          divisionCourts: {},
+          resetAt: now,
+          competitorsUpdatedAt: now,
+          bracketUpdatedAt: {},
+          courtUpdatedAt: {},
+          settingsUpdatedAt: now
+        });
+        saveRoomToLocalStorage(roomId, cleared);
+        stateRef.current = cleared;
+        setTournamentState(cleared);
+        setSelectedDivisionId('');
+        return;
+      }
       if (e.data.type === 'TKD_RELOAD_BRACKETS' || e.data.type === 'TKD_SYNC_ROSTER' || e.data.type === 'TKD_DRAWS_RELOAD') {
         reloadFromLocal();
         pullFromServer(roomId, true);
@@ -555,45 +562,12 @@ function FixturesWorkspace({
 
   const handleSetTournamentMode = useCallback((newMode) => {
     const now = Date.now();
-    const curComps = stateRef.current.competitors || [];
-    const isPureOfficialSample = curComps.length > 0 && curComps.every(c => OFFICIAL_SAMPLE_IDS.has(c.id));
-    const isPureGroup4Sample = curComps.length > 0 && curComps.every(c => GROUP4_SAMPLE_IDS.has(c.id));
-
-    if (newMode === 'group4' && isPureOfficialSample) {
-      applyLocalMutation(prev => ({
-        ...prev,
-        tournamentMode: newMode,
-        competitors: SAMPLE_GROUP4_COMPETITORS,
-        brackets: {},
-        resetAt: now,
-        competitorsUpdatedAt: now,
-        bracketUpdatedAt: {},
-        settingsUpdatedAt: now
-      }));
-      setSelectedDivisionId('');
-      return;
-    }
-
-    if (newMode === 'official' && isPureGroup4Sample) {
-      applyLocalMutation(prev => ({
-        ...prev,
-        tournamentMode: newMode,
-        competitors: [...SEED_DASARA_COMPETITORS, ...SAMPLE_COMPETITORS],
-        brackets: { ...SEED_DASARA_BRACKETS },
-        resetAt: now,
-        competitorsUpdatedAt: now,
-        bracketUpdatedAt: {},
-        settingsUpdatedAt: now
-      }));
-      setSelectedDivisionId('Male_Dasara_Under_56kg');
-      return;
-    }
-
     applyLocalMutation(prev => ({
       ...prev,
       tournamentMode: newMode,
       settingsUpdatedAt: now
     }));
+    setDivFilterTier(newMode === 'group4' ? 'Freshers' : 'Regular');
   }, [applyLocalMutation]);
 
   // Switch multi-device sync room
@@ -625,72 +599,52 @@ function FixturesWorkspace({
   };
 
   // Compute divisions dynamically — Strictly separating Regular and Freshers
+  // In Group-4 mode, all categories (including all Freshers categories) split into max-4 pools
   const divisions = useMemo(() => {
-    const divs = {};
-    if (tournamentMode === 'group4') {
-      const categories = {};
-      const ageMap = {
-        'Senior': 'A-18',
-        'Over 17': 'A-18',
-        'Junior': 'U-18',
-        'Cadet': 'U-15',
-        'Sub-Junior': 'U-12',
-        'Sub Junior': 'U-12',
-        'Children': 'U-8'
-      };
+    const baseDivs = {};
+    competitors.forEach(c => {
+      const { divId, divName, event: compEvent, categoryType: compTier } = getCompetitorDivision(c);
+      if (!baseDivs[divId]) {
+        baseDivs[divId] = {
+          id: divId,
+          name: divName,
+          event: compEvent,
+          categoryType: compTier,
+          count: 0,
+          competitors: []
+        };
+      }
+      baseDivs[divId].count++;
+      baseDivs[divId].competitors.push(c);
+    });
 
-      competitors.forEach(c => {
-        const ageCat = ageMap[c.ageCategory] || c.ageCategory;
-        const catKey = `${c.gender}_${ageCat}`.replace(/\s+/g, '_');
-        if (!categories[catKey]) {
-          categories[catKey] = {
-            gender: c.gender,
-            ageCategory: ageCat,
-            competitors: []
-          };
-        }
-        categories[catKey].competitors.push(c);
-      });
-
-      Object.entries(categories).forEach(([catKey, cat]) => {
-        const comps = cat.competitors;
-        const groupSize = 4;
-        const totalGroups = Math.ceil(comps.length / groupSize);
-
-        for (let i = 0; i < totalGroups; i++) {
-          const groupComps = comps.slice(i * groupSize, (i + 1) * groupSize);
-          const groupSuffix = totalGroups > 1 ? ` (Group ${i + 1})` : '';
-          const divId = `${catKey}_g${i + 1}`;
-          const divName = `${cat.gender} ${cat.ageCategory}${groupSuffix}`;
-
-          divs[divId] = {
-            id: divId,
-            name: divName,
-            event: 'Kyorugi',
-            categoryType: 'Regular',
-            count: groupComps.length,
-            competitors: groupComps
-          };
-        }
-      });
-    } else {
-      competitors.forEach(c => {
-        const { divId, divName, event: compEvent, categoryType: compTier } = getCompetitorDivision(c);
-        if (!divs[divId]) {
-          divs[divId] = { 
-            id: divId, 
-            name: divName, 
-            event: compEvent,
-            categoryType: compTier,
-            count: 0, 
-            competitors: [] 
-          };
-        }
-        divs[divId].count++;
-        divs[divId].competitors.push(c);
-      });
+    if (tournamentMode !== 'group4') {
+      return baseDivs;
     }
-    return divs;
+
+    const groupedDivs = {};
+    const groupSize = 4;
+    Object.values(baseDivs).forEach(div => {
+      const comps = div.competitors;
+      const totalGroups = Math.ceil(comps.length / groupSize);
+      if (totalGroups <= 1) {
+        groupedDivs[div.id] = div;
+        return;
+      }
+      for (let i = 0; i < totalGroups; i++) {
+        const groupComps = comps.slice(i * groupSize, (i + 1) * groupSize);
+        const gId = `${div.id}_g${i + 1}`;
+        groupedDivs[gId] = {
+          id: gId,
+          name: `${div.name} (Group ${i + 1})`,
+          event: div.event,
+          categoryType: div.categoryType,
+          count: groupComps.length,
+          competitors: groupComps
+        };
+      }
+    });
+    return groupedDivs;
   }, [competitors, tournamentMode]);
 
   // Filtered divisions list based on active filters
@@ -770,6 +724,19 @@ function FixturesWorkspace({
   const handleClearAllData = () => {
     if (window.confirm('Are you sure you want to clear ALL competitors and tournament brackets?')) {
       const now = Date.now();
+      if (isEmbeddedEvtMgr() && typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('tkd_last_clear_ts', String(now));
+          localStorage.setItem('tkd_athletes', '[]');
+          localStorage.setItem('tkd_competitors_v3', '[]');
+          localStorage.setItem('tkd_competitors_v1', '[]');
+          localStorage.setItem('tkd_brackets_v3', '{}');
+          localStorage.setItem('tkd_draws', '{}');
+          localStorage.setItem('tkd_division_courts_v1', '{}');
+        } catch {
+          // ignore
+        }
+      }
       applyLocalMutation(prev => ({
         ...prev,
         competitors: [],
@@ -781,6 +748,15 @@ function FixturesWorkspace({
         courtUpdatedAt: {},
         settingsUpdatedAt: now
       }), { immediatePush: true });
+      if (typeof window !== 'undefined') {
+        const clearPayload = { type: 'TKD_CLEAR_ALL_DATA', clearAt: now };
+        if (window.parent && window.parent !== window) {
+          try { window.parent.postMessage(clearPayload, '*'); } catch { /* ignore */ }
+        }
+        if (window.opener && !window.opener.closed) {
+          try { window.opener.postMessage(clearPayload, '*'); } catch { /* ignore */ }
+        }
+      }
       setSelectedDivisionId('');
     }
   };
@@ -788,10 +764,8 @@ function FixturesWorkspace({
   const handleLoadSampleData = () => {
     if (window.confirm('Load sample competitors with separate Regular and Freshers divisions? (This will reset current data)')) {
       const now = Date.now();
-      const samples = tournamentMode === 'group4'
-        ? SAMPLE_GROUP4_COMPETITORS
-        : [...SEED_DASARA_COMPETITORS, ...SAMPLE_COMPETITORS];
-      const sampleBrackets = tournamentMode === 'group4' ? {} : { ...SEED_DASARA_BRACKETS };
+      const samples = [...SEED_DASARA_COMPETITORS, ...SAMPLE_COMPETITORS];
+      const sampleBrackets = { ...SEED_DASARA_BRACKETS };
       const bracketTs = {};
       Object.keys(sampleBrackets).forEach(k => { bracketTs[k] = now; });
 
@@ -1435,8 +1409,23 @@ function stripKeyParamFromUrl() {
   }
 }
 
+function isEmbeddedEvtMgr() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const host = (window.location.hostname || '').toLowerCase();
+    const path = window.location.pathname || '';
+    if (host.includes('tkdfixture')) return false;
+    if (/\/draws-app(\/|$)/i.test(path)) return true;
+    if (window.location.protocol === 'file:' && /draws-app/i.test(path)) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 function App() {
-  const [isAdminRoute, setIsAdminRoute] = useState(() => isAdminHashRoute());
+  const embeddedEvtMgr = useMemo(() => isEmbeddedEvtMgr(), []);
+  const [isAdminRoute, setIsAdminRoute] = useState(() => (embeddedEvtMgr ? false : isAdminHashRoute()));
   const [urlKey] = useState(() => getKeyParamFromUrl());
   const [accessSession, setAccessSession] = useState(null);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
@@ -1493,9 +1482,9 @@ function App() {
     }
   }, []);
 
-  // Verify ?key= URL parameter or stored session on startup (skipping when in /#/admin)
+  // Verify ?key= URL parameter or stored session on startup (skipping when in /#/admin or embedded in EvtMgr)
   useEffect(() => {
-    if (isAdminRoute) return;
+    if (embeddedEvtMgr || isAdminRoute) return;
     if (urlKey) {
       activateKeyWithServer(urlKey, { fromStartup: true });
       return;
@@ -1504,7 +1493,7 @@ function App() {
     if (stored?.key) {
       activateKeyWithServer(stored.key, { fromStartup: true });
     }
-  }, [isAdminRoute, urlKey, activateKeyWithServer]);
+  }, [embeddedEvtMgr, isAdminRoute, urlKey, activateKeyWithServer]);
 
   // Lock helper (active tournament state is already saved in localStorage on every edit)
   const lockWithNotice = useCallback((reason) => {
@@ -1547,16 +1536,16 @@ function App() {
   }, [accessSession, lockWithNotice]);
 
   useEffect(() => {
-    if (isAdminRoute || !accessSession?.key) return;
+    if (embeddedEvtMgr || isAdminRoute || !accessSession?.key) return;
     const hbInterval = setInterval(() => {
       runHeartbeat();
     }, 30000);
     return () => clearInterval(hbInterval);
-  }, [isAdminRoute, accessSession?.key, runHeartbeat]);
+  }, [embeddedEvtMgr, isAdminRoute, accessSession?.key, runHeartbeat]);
 
   // Server-adjusted 1-second countdown timer; triggers immediate heartbeat confirmation at 0
   useEffect(() => {
-    if (isAdminRoute || !accessSession) {
+    if (embeddedEvtMgr || isAdminRoute || !accessSession) {
       setRemainingMs(null);
       return;
     }
@@ -1579,7 +1568,19 @@ function App() {
     updateCountdown();
     const tick = setInterval(updateCountdown, 1000);
     return () => clearInterval(tick);
-  }, [isAdminRoute, accessSession, serverOffsetMs, runHeartbeat]);
+  }, [embeddedEvtMgr, isAdminRoute, accessSession, serverOffsetMs, runHeartbeat]);
+
+  if (embeddedEvtMgr) {
+    return (
+      <FixturesWorkspace
+        accessSession={null}
+        accessRemainingMs={null}
+        isExpiringSoon={false}
+        accessOfflineNotice=""
+        onSwitchKey={() => {}}
+      />
+    );
+  }
 
   if (isAdminRoute) {
     return (

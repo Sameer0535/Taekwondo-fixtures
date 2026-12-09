@@ -287,12 +287,19 @@ export async function pushSyncState(roomId, clientId, state, version = 0) {
     return { available: false, reason: 'offline-protocol' };
   }
   const cleanRoom = sanitizeRoomId(roomId);
+  const isClearAll = Boolean(
+    Number(state?.resetAt) > 0 &&
+    Array.isArray(state?.competitors) &&
+    state.competitors.length === 0 &&
+    Object.keys(state?.brackets || {}).length === 0
+  );
   const payload = {
     room: cleanRoom,
     clientId,
     version,
     updatedAt: Date.now(),
     state,
+    clearAll: isClearAll,
     // Keep flat fields for legacy EvtMgr listeners
     competitors: state.competitors,
     brackets: state.brackets,
