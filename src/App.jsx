@@ -3,10 +3,20 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import CompetitorList from './components/CompetitorList';
 import BracketView from './components/BracketView';
 import ResultsView from './components/ResultsView';
+import AccessGateScreen from './components/AccessGateScreen';
+import AdminAccessPanel from './components/AdminAccessPanel';
 import { generateBracket } from './utils/bracketBuilder';
 import { SEED_DASARA_COMPETITORS, SEED_DASARA_BRACKETS } from './data/seedData';
 import { getCompetitorDivision, EVENT_TYPES } from './data/tournamentCategories';
 import { exportTournamentJson } from './utils/downloadUtils';
+import {
+  loadStoredAccessSession,
+  saveStoredAccessSession,
+  clearStoredAccessSession,
+  verifyAccessKey,
+  heartbeatAccessKey,
+  formatRemainingDuration
+} from './services/accessService';
 import {
   getClientId,
   getInitialRoomId,
@@ -177,7 +187,13 @@ function getLatestStateTimestamp(state) {
   return maxTs;
 }
 
-function App() {
+function FixturesWorkspace({
+  accessSession,
+  accessRemainingMs,
+  isExpiringSoon,
+  accessOfflineNotice,
+  onSwitchKey
+}) {
   const clientIdRef = useRef(getClientId());
   const [roomId, setRoomId] = useState(() => getInitialRoomId());
   const [tournamentState, setTournamentState] = useState(() => buildSeedState(getInitialRoomId()));
@@ -864,6 +880,66 @@ function App() {
 
   return (
     <div className="app-layout">
+      {/* Compact Server-Verified Pass Status Bar */}
+      {accessSession && (
+        <div
+          className="no-print"
+          style={{
+            backgroundColor: isExpiringSoon ? '#fffbeb' : '#0f172a',
+            color: isExpiringSoon ? '#92400e' : '#f8fafc',
+            borderBottom: isExpiringSoon ? '1px solid #fde68a' : '1px solid #1e293b',
+            padding: '0.4rem 1.5rem',
+            fontSize: '0.78rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.6rem'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 700 }}>{accessSession.label || 'Tournament Pass'}</span>
+            <span style={{
+              fontFamily: 'monospace',
+              fontSize: '0.72rem',
+              padding: '0.1rem 0.45rem',
+              borderRadius: '4px',
+              backgroundColor: isExpiringSoon ? '#fef3c7' : 'rgba(255,255,255,0.12)'
+            }}>
+              {accessSession.key}
+            </span>
+            {accessOfflineNotice && (
+              <span style={{ color: '#fbbf24', fontWeight: 600 }}>({accessOfflineNotice})</span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 700 }}>
+              {accessSession.validityMode === 'lifetime'
+                ? 'Pass: Lifetime'
+                : `Time Left: ${formatRemainingDuration(accessRemainingMs)}`}
+              {isExpiringSoon ? ' — Expiring Soon!' : ''}
+            </span>
+            <button
+              type="button"
+              onClick={onSwitchKey}
+              style={{
+                backgroundColor: isExpiringSoon ? '#92400e' : 'rgba(255,255,255,0.15)',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '4px',
+                padding: '0.2rem 0.6rem',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              Switch Key
+            </button>
+          </div>
+        </div>
+      )}
+
       <header className="app-header no-print">
         <div className="brand-section" onClick={() => setActiveTab('competitors')} style={{ cursor: 'pointer' }} title="Kyorix Tournament Manager">
           <img 
@@ -1328,6 +1404,226 @@ function App() {
         </div>
       )}
     </div>
+  );
+}
+
+function isAdminHashRoute() {
+  if (typeof window === 'undefined') return false;
+  return /^#\/?admin(\/|$|\?)/i.test(window.location.hash || '');
+}
+
+function getKeyParamFromUrl() {
+  if (typeof window === 'undefined') return '';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('key') || '').trim().toUpperCase();
+  } catch {
+    return '';
+  }
+}
+
+function stripKeyParamFromUrl() {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('key')) {
+      url.searchParams.delete('key');
+      window.history.replaceState({}, '', url.toString());
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState(() => isAdminHashRoute());
+  const [urlKey] = useState(() => getKeyParamFromUrl());
+  const [accessSession, setAccessSession] = useState(null);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [isVerifyingKey, setIsVerifyingKey] = useState(false);
+  const [gateError, setGateError] = useState('');
+  const [lockNotice, setLockNotice] = useState('');
+  const [accessOfflineNotice, setAccessOfflineNotice] = useState('');
+  const [remainingMs, setRemainingMs] = useState(null);
+
+  const checkingRef = useRef(false);
+
+  // Hash router for /#/admin
+  useEffect(() => {
+    const handleHashChange = () => {
+      setIsAdminRoute(isAdminHashRoute());
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  const activateKeyWithServer = useCallback(async (rawKey, { fromStartup = false } = {}) => {
+    const cleanKey = String(rawKey || '').trim().toUpperCase();
+    if (!cleanKey) return false;
+
+    setIsVerifyingKey(true);
+    setGateError('');
+    if (!fromStartup) setLockNotice('');
+
+    try {
+      const res = await verifyAccessKey(cleanKey);
+      if (!res.ok || !res.valid || !res.key) {
+        if (fromStartup && res.networkError) {
+          // If server is temporarily unreachable on refresh for an already-verified session, check server-less fallback only if not expired
+          setGateError(res.error || 'Unable to verify your saved pass. Please reconnect and try again.');
+          return false;
+        }
+        clearStoredAccessSession();
+        setAccessSession(null);
+        setGateError(res.error || 'Invalid or expired access key.');
+        return false;
+      }
+
+      if (res.serverTime) {
+        setServerOffsetMs(res.serverTime - Date.now());
+      }
+      saveStoredAccessSession(res.key);
+      setAccessSession(res.key);
+      setAccessOfflineNotice('');
+      setLockNotice('');
+      stripKeyParamFromUrl();
+      return true;
+    } finally {
+      setIsVerifyingKey(false);
+    }
+  }, []);
+
+  // Verify ?key= URL parameter or stored session on startup (skipping when in /#/admin)
+  useEffect(() => {
+    if (isAdminRoute) return;
+    if (urlKey) {
+      activateKeyWithServer(urlKey, { fromStartup: true });
+      return;
+    }
+    const stored = loadStoredAccessSession();
+    if (stored?.key) {
+      activateKeyWithServer(stored.key, { fromStartup: true });
+    }
+  }, [isAdminRoute, urlKey, activateKeyWithServer]);
+
+  // Lock helper (active tournament state is already saved in localStorage on every edit)
+  const lockWithNotice = useCallback((reason) => {
+    clearStoredAccessSession();
+    setAccessSession(null);
+    setRemainingMs(null);
+    setAccessOfflineNotice('');
+    setLockNotice(reason || 'Your tournament pass has expired or been revoked. Your local brackets and match data are safely preserved.');
+  }, []);
+
+  // 30-second server heartbeat poll during active session
+  const runHeartbeat = useCallback(async () => {
+    if (!accessSession?.key || checkingRef.current) return;
+    checkingRef.current = true;
+    try {
+      const res = await heartbeatAccessKey(accessSession.key);
+      if (res.networkError) {
+        setAccessOfflineNotice('Offline check paused');
+        return;
+      }
+      setAccessOfflineNotice('');
+      if (!res.ok || !res.valid || !res.key) {
+        const msgByCode = {
+          EXPIRED: 'Your tournament pass has expired. Your brackets & scores are safely saved — enter a renewed or new key to continue.',
+          REVOKED: 'This access key was revoked by the administrator. Your brackets & scores are safely saved.',
+          PAUSED: 'This access key was paused by the administrator. Your brackets & scores are safely saved.',
+          DEVICE_RESET: 'Your device session was reset by the administrator. Please re-enter the access key to continue.'
+        };
+        lockWithNotice(msgByCode[res.code] || res.error);
+        return;
+      }
+      if (res.serverTime) {
+        setServerOffsetMs(res.serverTime - Date.now());
+      }
+      saveStoredAccessSession(res.key);
+      setAccessSession(res.key);
+    } finally {
+      checkingRef.current = false;
+    }
+  }, [accessSession, lockWithNotice]);
+
+  useEffect(() => {
+    if (isAdminRoute || !accessSession?.key) return;
+    const hbInterval = setInterval(() => {
+      runHeartbeat();
+    }, 30000);
+    return () => clearInterval(hbInterval);
+  }, [isAdminRoute, accessSession?.key, runHeartbeat]);
+
+  // Server-adjusted 1-second countdown timer; triggers immediate heartbeat confirmation at 0
+  useEffect(() => {
+    if (isAdminRoute || !accessSession) {
+      setRemainingMs(null);
+      return;
+    }
+    if (accessSession.validityMode === 'lifetime' || !accessSession.expiresAt) {
+      setRemainingMs(null);
+      return;
+    }
+
+    let expiryConfirmed = false;
+    const updateCountdown = () => {
+      const approxServerNow = Date.now() + serverOffsetMs;
+      const rem = Math.max(0, Number(accessSession.expiresAt) - approxServerNow);
+      setRemainingMs(rem);
+      if (rem <= 0 && !expiryConfirmed) {
+        expiryConfirmed = true;
+        runHeartbeat();
+      }
+    };
+
+    updateCountdown();
+    const tick = setInterval(updateCountdown, 1000);
+    return () => clearInterval(tick);
+  }, [isAdminRoute, accessSession, serverOffsetMs, runHeartbeat]);
+
+  if (isAdminRoute) {
+    return (
+      <AdminAccessPanel
+        onExitAdmin={() => {
+          window.location.hash = '';
+          setIsAdminRoute(false);
+        }}
+      />
+    );
+  }
+
+  if (!accessSession) {
+    const fallbackStored = loadStoredAccessSession();
+    return (
+      <AccessGateScreen
+        initialKey={urlKey || fallbackStored?.key || ''}
+        initialError={gateError}
+        lockNotice={lockNotice}
+        isVerifying={isVerifyingKey}
+        onVerifyKey={(k) => activateKeyWithServer(k, { fromStartup: false })}
+        onOpenAdmin={() => {
+          window.location.hash = '#/admin';
+          setIsAdminRoute(true);
+        }}
+      />
+    );
+  }
+
+  const isExpiringSoon = accessSession.validityMode !== 'lifetime' && remainingMs !== null && remainingMs > 0 && remainingMs <= 5 * 60 * 1000;
+
+  return (
+    <FixturesWorkspace
+      accessSession={accessSession}
+      accessRemainingMs={remainingMs}
+      isExpiringSoon={isExpiringSoon}
+      accessOfflineNotice={accessOfflineNotice}
+      onSwitchKey={() => {
+        clearStoredAccessSession();
+        setAccessSession(null);
+        setGateError('');
+        setLockNotice('Switched out of previous pass. Your tournament brackets & data are safely preserved locally.');
+      }}
+    />
   );
 }
 
