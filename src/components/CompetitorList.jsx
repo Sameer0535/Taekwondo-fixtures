@@ -31,6 +31,16 @@ function CompetitorList({
   const [ageCategory, setAgeCategory] = useState('Over 17');
   const [weightClass, setWeightClass] = useState('Under 68kg');
 
+  // Bulk Import State (must be declared before useEffect references)
+  const [bulkText, setBulkText] = useState('');
+  const [showBulkImport, setShowBulkImport] = useState(false);
+  const [bulkEvent, setBulkEvent] = useState('Kyorugi');
+  const [bulkCategoryType, setBulkCategoryType] = useState('Regular');
+  const [bulkSubCategory, setBulkSubCategory] = useState('Individual');
+  const [bulkGender, setBulkGender] = useState('Male');
+  const [bulkAgeCategory, setBulkAgeCategory] = useState('Over 17');
+  const [bulkWeightClass, setBulkWeightClass] = useState('Under 68kg');
+
   // Current event configuration
   const currentEventConfig = TOURNAMENT_STRUCTURE[event] || TOURNAMENT_STRUCTURE['Kyorugi'];
   const currentTierConfig = currentEventConfig[categoryType] || currentEventConfig['Regular'] || { subCategories: [] };
@@ -171,16 +181,7 @@ function CompetitorList({
     }
   };
 
-  // Bulk Import State
-  const [bulkText, setBulkText] = useState('');
-  const [showBulkImport, setShowBulkImport] = useState(false);
-  const [bulkEvent, setBulkEvent] = useState('Kyorugi');
-  const [bulkCategoryType, setBulkCategoryType] = useState('Regular');
-  const [bulkSubCategory, setBulkSubCategory] = useState('Individual');
-  const [bulkGender, setBulkGender] = useState('Male');
-  const [bulkAgeCategory, setBulkAgeCategory] = useState('Over 17');
-  const [bulkWeightClass, setBulkWeightClass] = useState('Under 68kg');
-
+  // Bulk Import Config
   const bulkEventCfg = TOURNAMENT_STRUCTURE[bulkEvent] || TOURNAMENT_STRUCTURE['Kyorugi'];
   const bulkTierCfg = bulkEventCfg[bulkCategoryType] || bulkEventCfg['Regular'] || { subCategories: [] };
   const bulkSubCats = bulkTierCfg.subCategories || [];
