@@ -55,7 +55,8 @@ export const WEIGHT_CATEGORIES = {
       { value: 'Under 38kg', label: 'Under 38kg' },
       { value: 'Under 41kg', label: 'Under 41kg' },
       { value: 'Under 44kg', label: 'Under 44kg' },
-      { value: 'Under 50kg', label: 'Under 50kg' }
+      { value: 'Under 50kg', label: 'Under 50kg' },
+      { value: 'Over 50kg', label: 'Over 50kg' }
     ],
     Female: [
       { value: 'Under 16kg', label: 'Under 16kg' },
@@ -69,7 +70,8 @@ export const WEIGHT_CATEGORIES = {
       { value: 'Under 35kg', label: 'Under 35kg' },
       { value: 'Under 38kg', label: 'Under 38kg' },
       { value: 'Under 41kg', label: 'Under 41kg' },
-      { value: 'Under 47kg', label: 'Under 47kg' }
+      { value: 'Under 47kg', label: 'Under 47kg' },
+      { value: 'Over 47kg', label: 'Over 47kg' }
     ]
   },
   'Sub Junior': { // Alias
@@ -85,7 +87,8 @@ export const WEIGHT_CATEGORIES = {
       { value: 'Under 38kg', label: 'Under 38kg' },
       { value: 'Under 41kg', label: 'Under 41kg' },
       { value: 'Under 44kg', label: 'Under 44kg' },
-      { value: 'Under 50kg', label: 'Under 50kg' }
+      { value: 'Under 50kg', label: 'Under 50kg' },
+      { value: 'Over 50kg', label: 'Over 50kg' }
     ],
     Female: [
       { value: 'Under 16kg', label: 'Under 16kg' },
@@ -99,7 +102,8 @@ export const WEIGHT_CATEGORIES = {
       { value: 'Under 35kg', label: 'Under 35kg' },
       { value: 'Under 38kg', label: 'Under 38kg' },
       { value: 'Under 41kg', label: 'Under 41kg' },
-      { value: 'Under 47kg', label: 'Under 47kg' }
+      { value: 'Under 47kg', label: 'Under 47kg' },
+      { value: 'Over 47kg', label: 'Over 47kg' }
     ]
   },
   'Cadet': {
@@ -279,11 +283,23 @@ export const POOMSAE_CATEGORIES = [
   { code: "PO-TEAM-FR-CADET", name: "Recognised Team Male / Female (Cadet)", type: "TEAM", tier: "FRESHERS", ageRange: "Ages 12–14 (2010–2012)" },
 ];
 
+export const POOMSAE_STANDARD_DIVISIONS = [
+  'Children',
+  'Kids',
+  'Sub Junior',
+  'Cadet',
+  'Junior I',
+  'Junior II',
+  'Under 10',
+  'Under 14',
+  'Under 17',
+  'Senior I',
+  'Individual'
+];
+
 export const POOMSAE_REGULAR_INDIVIDUAL_DIVISIONS = [
-  'Junior I (Under 12 Years)',
-  'Junior II (Under 15 Years)',
+  ...POOMSAE_STANDARD_DIVISIONS,
   'Junior III (Under 18 Years)',
-  'Senior I (Under 29 Years)',
   'Senior II (Under 39 Years)',
   'Senior III (Under 49 Years)',
   'Senior IV (Under 59 Years)',
@@ -331,7 +347,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Recognised Individual',
           name: 'Recognised Individual',
-          ageDivisions: ['Children', 'Sub Junior', 'Cadet'],
+          ageDivisions: POOMSAE_STANDARD_DIVISIONS,
           genders: ['Male', 'Female'],
           hasWeights: false,
           defaultWeight: 'Individual'
@@ -339,7 +355,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Recognised Mix Pair',
           name: 'Recognised Mix Pair',
-          ageDivisions: ['Children', 'Sub Junior', 'Cadet'],
+          ageDivisions: POOMSAE_STANDARD_DIVISIONS,
           genders: ['Mix Pair'],
           hasWeights: false,
           defaultWeight: 'Mix Pair'
@@ -347,7 +363,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Recognised Team',
           name: 'Recognised Team (3 athletes)',
-          ageDivisions: ['Children', 'Sub Junior', 'Cadet'],
+          ageDivisions: POOMSAE_STANDARD_DIVISIONS,
           genders: ['Male Team', 'Female Team'],
           hasWeights: false,
           defaultWeight: 'Team of 3'
@@ -367,7 +383,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Recognised Mix Pair',
           name: 'Recognised Mix Pair',
-          ageDivisions: ['Children', 'Sub Junior', 'Cadet', 'Junior', 'Under 30 Yrs', 'Above 30 Yrs'],
+          ageDivisions: [...POOMSAE_STANDARD_DIVISIONS, 'Junior', 'Under 30 Yrs', 'Above 30 Yrs'],
           genders: ['Mix Pair'],
           hasWeights: false,
           defaultWeight: 'Mix Pair'
@@ -375,7 +391,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Recognised Team',
           name: 'Recognised Team (3 athletes)',
-          ageDivisions: ['Children', 'Sub Junior', 'Cadet', 'Junior', 'Under 30 Yrs', 'Above 30 Yrs'],
+          ageDivisions: [...POOMSAE_STANDARD_DIVISIONS, 'Junior', 'Under 30 Yrs', 'Above 30 Yrs'],
           genders: ['Male Team', 'Female Team'],
           hasWeights: false,
           defaultWeight: 'Team of 3'
