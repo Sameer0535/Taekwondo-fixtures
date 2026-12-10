@@ -18,28 +18,28 @@ export const CATEGORY_TIERS = ['Regular', 'Freshers'];
 export const WEIGHT_CATEGORIES = {
   'Children': {
     Male: [
-      { value: 'Under 18kg', label: 'Under 18kg' },
-      { value: 'Under 20kg', label: 'Under 20kg' },
-      { value: 'Under 22kg', label: 'Under 22kg' },
-      { value: 'Under 24kg', label: 'Under 24kg' },
-      { value: 'Under 26kg', label: 'Under 26kg' },
-      { value: 'Under 29kg', label: 'Under 29kg' },
-      { value: 'Under 32kg', label: 'Under 32kg' },
-      { value: 'Under 35kg', label: 'Under 35kg' },
-      { value: 'Under 38kg', label: 'Under 38kg' },
-      { value: 'Over 38kg', label: 'Over 38kg' }
-    ],
-    Female: [
       { value: 'Under 16kg', label: 'Under 16kg' },
       { value: 'Under 18kg', label: 'Under 18kg' },
       { value: 'Under 20kg', label: 'Under 20kg' },
       { value: 'Under 22kg', label: 'Under 22kg' },
       { value: 'Under 24kg', label: 'Under 24kg' },
       { value: 'Under 26kg', label: 'Under 26kg' },
-      { value: 'Under 29kg', label: 'Under 29kg' },
+      { value: 'Under 28kg', label: 'Under 28kg' },
       { value: 'Under 32kg', label: 'Under 32kg' },
-      { value: 'Under 35kg', label: 'Under 35kg' },
-      { value: 'Over 35kg', label: 'Over 35kg' }
+      { value: 'Under 36kg', label: 'Under 36kg' },
+      { value: 'Over 36kg', label: 'Over 36kg' }
+    ],
+    Female: [
+      { value: 'Under 14kg', label: 'Under 14kg' },
+      { value: 'Under 16kg', label: 'Under 16kg' },
+      { value: 'Under 18kg', label: 'Under 18kg' },
+      { value: 'Under 20kg', label: 'Under 20kg' },
+      { value: 'Under 22kg', label: 'Under 22kg' },
+      { value: 'Under 24kg', label: 'Under 24kg' },
+      { value: 'Under 26kg', label: 'Under 26kg' },
+      { value: 'Under 28kg', label: 'Under 28kg' },
+      { value: 'Under 32kg', label: 'Under 32kg' },
+      { value: 'Over 32kg', label: 'Over 32kg' }
     ]
   },
   'Sub-Junior': {
@@ -310,7 +310,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Individual',
           name: 'Individual Regular',
-          ageDivisions: ['Sub Junior', 'Cadet', 'Junior', 'Over 17', 'Dasara', 'Para K41/K44'],
+          ageDivisions: ['Children', 'Sub Junior', 'Cadet', 'Junior', 'Over 17', 'Dasara', 'Para K41/K44'],
           genders: ['Male', 'Female'],
           hasWeights: true
         },

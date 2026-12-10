@@ -57,7 +57,7 @@ function CompetitorList({
   const [subCategory, setSubCategory] = useState('Individual');
   const [gender, setGender] = useState('Male');
   const [ageCategory, setAgeCategory] = useState(initialModeTier === 'Freshers' ? 'Children' : 'Over 17');
-  const [weightClass, setWeightClass] = useState(initialModeTier === 'Freshers' ? 'Under 18kg' : 'Under 68kg');
+  const [weightClass, setWeightClass] = useState(initialModeTier === 'Freshers' ? 'Under 16kg' : 'Under 68kg');
 
   // Bulk Import State (must be declared before useEffect references)
   const [bulkText, setBulkText] = useState('');
@@ -67,7 +67,7 @@ function CompetitorList({
   const [bulkSubCategory, setBulkSubCategory] = useState('Individual');
   const [bulkGender, setBulkGender] = useState('Male');
   const [bulkAgeCategory, setBulkAgeCategory] = useState(initialModeTier === 'Freshers' ? 'Children' : 'Over 17');
-  const [bulkWeightClass, setBulkWeightClass] = useState(initialModeTier === 'Freshers' ? 'Under 18kg' : 'Under 68kg');
+  const [bulkWeightClass, setBulkWeightClass] = useState(initialModeTier === 'Freshers' ? 'Under 16kg' : 'Under 68kg');
 
   // Current event configuration
   const currentEventConfig = TOURNAMENT_STRUCTURE[event] || TOURNAMENT_STRUCTURE['Kyorugi'];
