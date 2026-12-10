@@ -6,7 +6,7 @@ import ResultsView from './components/ResultsView';
 import AccessGateScreen from './components/AccessGateScreen';
 import AdminAccessPanel from './components/AdminAccessPanel';
 import { generateBracket } from './utils/bracketBuilder';
-import { getCompetitorDivision, EVENT_TYPES } from './data/tournamentCategories';
+import { getCompetitorDivision, EVENT_TYPES, splitIntoBalancedGroups } from './data/tournamentCategories';
 import { exportTournamentJson } from './utils/downloadUtils';
 import {
   loadStoredAccessSession,
@@ -672,16 +672,13 @@ function FixturesWorkspace({
     }
 
     const groupedDivs = {};
-    const groupSize = 4;
     Object.values(baseDivs).forEach(div => {
-      const comps = div.competitors;
-      const totalGroups = Math.ceil(comps.length / groupSize);
-      if (totalGroups <= 1) {
+      const groups = splitIntoBalancedGroups(div.competitors, 4);
+      if (groups.length <= 1) {
         groupedDivs[div.id] = div;
         return;
       }
-      for (let i = 0; i < totalGroups; i++) {
-        const groupComps = comps.slice(i * groupSize, (i + 1) * groupSize);
+      groups.forEach((groupComps, i) => {
         const gId = `${div.id}_g${i + 1}`;
         groupedDivs[gId] = {
           id: gId,
@@ -691,7 +688,7 @@ function FixturesWorkspace({
           count: groupComps.length,
           competitors: groupComps
         };
-      }
+      });
     });
     return groupedDivs;
   }, [competitors, tournamentMode]);

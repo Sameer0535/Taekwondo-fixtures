@@ -673,3 +673,25 @@ export function getCompetitorDivision(c) {
     categoryType
   };
 }
+
+/**
+ * Splits competitors into balanced Group-4 pools of at most `maxGroupSize` athletes
+ * (e.g. 5 -> 3+2, 6 -> 3+3, 7 -> 4+3, 8 -> 4+4, 9 -> 3+3+3).
+ */
+export function splitIntoBalancedGroups(items, maxGroupSize = 4) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const totalGroups = Math.ceil(items.length / maxGroupSize);
+  if (totalGroups <= 1) return [items];
+
+  const baseSize = Math.floor(items.length / totalGroups);
+  const remainder = items.length % totalGroups;
+  const groups = [];
+  let offset = 0;
+
+  for (let i = 0; i < totalGroups; i++) {
+    const size = baseSize + (i < remainder ? 1 : 0);
+    groups.push(items.slice(offset, offset + size));
+    offset += size;
+  }
+  return groups;
+}
