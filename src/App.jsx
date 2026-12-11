@@ -7,7 +7,7 @@ import AccessGateScreen from './components/AccessGateScreen';
 import AdminAccessPanel from './components/AdminAccessPanel';
 import { generateBracket } from './utils/bracketBuilder';
 import { getCompetitorDivision, EVENT_TYPES, splitIntoBalancedGroups } from './data/tournamentCategories';
-import { exportTournamentJson } from './utils/downloadUtils';
+import { exportTournamentJson, exportAllBracketsPdf } from './utils/downloadUtils';
 import {
   loadStoredAccessSession,
   saveStoredAccessSession,
@@ -192,6 +192,7 @@ function FixturesWorkspace({
 
   const [activeTab, setActiveTab] = useState('brackets');
   const [regenerateToast, setRegenerateToast] = useState(null);
+  const [isExportingAllPdf, setIsExportingAllPdf] = useState(false);
   const [selectedDivisionId, setSelectedDivisionId] = useState('');
 
   // Filter state for Divisions tab and Brackets tab (auto-follows tournamentMode: Official=Regular, Group-4=Freshers)
@@ -726,8 +727,8 @@ function FixturesWorkspace({
 
   const handleGenerateBracket = (divId) => {
     const divComps = divisions[divId]?.competitors || [];
-    if (divComps.length < 2) {
-      alert('A division needs at least 2 competitors to generate a bracket.');
+    if (divComps.length === 0) {
+      alert('A division needs at least 1 competitor to generate a bracket.');
       return;
     }
     const newBracket = generateBracket(divComps);
@@ -748,7 +749,7 @@ function FixturesWorkspace({
       const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
       Object.keys(divisions).forEach(divId => {
         const divComps = divisions[divId].competitors;
-        if (divComps.length >= 2) {
+        if (divComps.length >= 1) {
           nextBrackets[divId] = generateBracket(divComps);
           delete nextBrackets[divId + '_repechage'];
           nextBracketUpdatedAt[divId] = now;
@@ -760,7 +761,56 @@ function FixturesWorkspace({
         bracketUpdatedAt: nextBracketUpdatedAt
       };
     }, { immediatePush: true });
-    alert('Brackets generated/reset for all valid divisions!');
+    alert('Brackets generated/reset for all active divisions (including single-athlete categories)!');
+  };
+
+  const handleDownloadAllBracketsPdf = async () => {
+    const allDivs = Object.values(divisions).sort((a, b) => {
+      const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
+      if (tierCmp !== 0) return tierCmp;
+      const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
+      if (evCmp !== 0) return evCmp;
+      return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
+    });
+
+    if (allDivs.length === 0 || isExportingAllPdf) return;
+    setIsExportingAllPdf(true);
+
+    try {
+      const now = Date.now();
+      const completeBrackets = { ...brackets };
+      const updatedTimestamps = { ...(tournamentState.bracketUpdatedAt || {}) };
+      let generatedMissing = false;
+
+      allDivs.forEach(div => {
+        if ((!Array.isArray(completeBrackets[div.id]) || completeBrackets[div.id].length === 0) && div.competitors.length >= 1) {
+          completeBrackets[div.id] = generateBracket(div.competitors);
+          updatedTimestamps[div.id] = now;
+          generatedMissing = true;
+        }
+      });
+
+      if (generatedMissing) {
+        applyLocalMutation(prev => ({
+          ...prev,
+          brackets: completeBrackets,
+          bracketUpdatedAt: updatedTimestamps
+        }), { immediatePush: true });
+      }
+
+      await exportAllBracketsPdf({
+        divisionsList: allDivs,
+        brackets: completeBrackets,
+        divisionCourts,
+        filenameLabel: tournamentMode === 'group4' ? 'group4_all_brackets' : 'official_all_brackets',
+        logoSrc: kyorixLogo
+      });
+    } catch (err) {
+      console.error('Failed to export all brackets PDF:', err);
+      alert('Failed to generate All Brackets PDF. Please try again.');
+    } finally {
+      setIsExportingAllPdf(false);
+    }
   };
 
   const handleClearAllData = () => {
@@ -1011,8 +1061,22 @@ function FixturesWorkspace({
 
             <div className="card-title" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>Active Divisions ({totalDivCount})</span>
-              <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.75rem' }} className="no-print">
-                <button className="btn btn-primary btn-sm" onClick={handleGenerateAllBrackets}>
+              <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }} className="no-print">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleDownloadAllBracketsPdf}
+                  disabled={totalDivCount === 0 || isExportingAllPdf}
+                  title="Download all active divisions and weight categories (including single-athlete categories) as one multi-page PDF"
+                >
+                  {isExportingAllPdf ? 'Building PDF...' : `Download All Brackets PDF (${totalDivCount})`}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleGenerateAllBrackets}
+                  disabled={totalDivCount === 0}
+                >
                   Generate All Brackets
                 </button>
               </div>
@@ -1146,7 +1210,7 @@ function FixturesWorkspace({
                                     setTimeout(() => setRegenerateToast(null), 3000);
                                   }
                                 }}
-                                disabled={div.count < 2}
+                                disabled={div.count < 1}
                               >
                                 {brackets[div.id] ? 'Regenerate' : 'Generate'}
                               </button>
@@ -1272,11 +1336,22 @@ function FixturesWorkspace({
                 <button
                   className="btn btn-primary btn-sm"
                   onClick={() => handleGenerateBracket(selectedDivisionId)}
-                  disabled={(divisions[selectedDivisionId]?.count || 0) < 2}
+                  disabled={(divisions[selectedDivisionId]?.count || 0) < 1}
                 >
                   Generate Bracket
                 </button>
               )}
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ marginLeft: 'auto' }}
+                onClick={handleDownloadAllBracketsPdf}
+                disabled={totalDivCount === 0 || isExportingAllPdf}
+                title="Download all divisions & single-athlete categories in one PDF"
+              >
+                {isExportingAllPdf ? 'Building PDF...' : `Download All PDF (${totalDivCount})`}
+              </button>
             </div>
 
             {selectedDivisionId && brackets[selectedDivisionId] ? (
@@ -1285,6 +1360,9 @@ function FixturesWorkspace({
                 divisionName={divisions[selectedDivisionId]?.name}
                 courtNo={divisionCourts[selectedDivisionId]}
                 rounds={brackets[selectedDivisionId]}
+                event={divisions[selectedDivisionId]?.event}
+                categoryType={divisions[selectedDivisionId]?.categoryType}
+                competitorsCount={divisions[selectedDivisionId]?.count}
                 setBrackets={setBrackets}
                 onRegenerate={() => handleGenerateBracket(selectedDivisionId)}
               />

@@ -1,4 +1,24 @@
 // Reliable Cross-Browser & Mobile Download Utilities (Blob-based, zero data-URL size limits)
+import { generateBracket } from './bracketBuilder.js';
+import {
+  CARD_H,
+  COL_STEP,
+  COL_W,
+  INFO_BAR_H,
+  MARGIN,
+  P_CARD_H,
+  P_COL_STEP,
+  P_COL_W,
+  P_INFO_BAR_H,
+  P_MARGIN,
+  P_ROW_H,
+  ROW_H,
+  computeBracketLayout,
+  computeLargeBracketPages,
+  getBracketPodium,
+  getFeedingPlaceholderText,
+  getRoundHeader
+} from './bracketLayout.js';
 
 export function sanitizeFilename(name, fallback = 'export') {
   const cleaned = String(name || '')
@@ -173,20 +193,15 @@ export function exportBracketSvg({
   columnHeight,
   podium,
   numSemiMatches,
-  getRoundHeader,
+  getRoundHeader: customRoundHeader,
   getFeedingPlaceholder
 }) {
   if (!processedRounds || processedRounds.length === 0) return;
 
-  const MARGIN = 48;
-  const COL_W = 260;
-  const COL_GAP = 64;
-  const COL_STEP = COL_W + COL_GAP;
-  const CARD_H = 100;
-  const INFO_BAR_H = 24;
-  const ROW_H = 38;
-  const HEADER_BANNER_H = 68;
+  const roundHdrFn = customRoundHeader || getRoundHeader;
+  const placeholderFn = getFeedingPlaceholder || ((isP1, match) => getFeedingPlaceholderText(isP1, match, processedRounds));
 
+  const HEADER_BANNER_H = 68;
   const svgWidth = Math.max(containerWidth, 900);
   const podiumHeight = podium ? 140 : 0;
   const svgHeight = HEADER_BANNER_H + columnHeight + Math.max(24, podiumHeight > 0 ? 40 : 0);
@@ -208,29 +223,24 @@ export function exportBracketSvg({
     .score-red { font-size: 13px; font-weight: 800; fill: #dc2626; font-family: monospace; }
   </style></defs>`);
 
-  // Clean white background
   parts.push(`<rect x="0" y="0" width="${svgWidth}" height="${svgHeight}" fill="#ffffff" />`);
 
-  // Header Banner
   const titleText = `${divisionName || 'Tournament Bracket'}${courtNo ? ` - Court ${courtNo}` : ''}`;
   const dateText = `Generated ${new Date().toLocaleDateString()} • Kyorix Tournament Manager`;
   parts.push(`<text x="${MARGIN}" y="34" class="font title">${escapeXml(titleText)}</text>`);
   parts.push(`<text x="${MARGIN}" y="53" class="font subtitle">${escapeXml(dateText)}</text>`);
   parts.push(`<line x1="${MARGIN}" y1="${HEADER_BANNER_H}" x2="${svgWidth - MARGIN}" y2="${HEADER_BANNER_H}" stroke="#2563eb" stroke-width="2" />`);
 
-  // Bracket Group shifted below banner
   parts.push(`<g transform="translate(0, ${HEADER_BANNER_H})">`);
 
-  // Connection lines
   for (const line of (lines || [])) {
     parts.push(`<path d="${escapeXml(line.d)}" stroke="#94a3b8" stroke-width="2" fill="none" />`);
   }
 
-  // Rounds & match cards
   const totalRounds = processedRounds.length;
   processedRounds.forEach((round, rIndex) => {
     const colX = MARGIN + rIndex * COL_STEP;
-    const roundTitle = getRoundHeader(rIndex, totalRounds);
+    const roundTitle = roundHdrFn(rIndex, totalRounds);
     parts.push(`<text x="${colX + COL_W / 2}" y="${MARGIN + 16}" text-anchor="middle" class="font round-hdr">${escapeXml(roundTitle)}</text>`);
     parts.push(`<line x1="${colX}" y1="${MARGIN + 24}" x2="${colX + COL_W}" y2="${MARGIN + 24}" stroke="#e2e8f0" stroke-width="1.5" />`);
 
@@ -239,9 +249,7 @@ export function exportBracketSvg({
       const x = colX;
       const y = match.y;
 
-      // Outer Card
       parts.push(`<rect x="${x}" y="${y}" width="${COL_W}" height="${CARD_H}" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" />`);
-      // Info Bar
       parts.push(`<rect x="${x + 0.6}" y="${y + 0.6}" width="${COL_W - 1.2}" height="${INFO_BAR_H}" rx="5" fill="#f8fafc" />`);
       parts.push(`<line x1="${x}" y1="${y + INFO_BAR_H}" x2="${x + COL_W}" y2="${y + INFO_BAR_H}" stroke="#e2e8f0" stroke-width="1" />`);
       parts.push(`<text x="${x + 8}" y="${y + 16}" class="font info-txt">${escapeXml(`Match ${match.matchNo || '-'} • ${roundTitle}`)}</text>`);
@@ -249,7 +257,6 @@ export function exportBracketSvg({
         parts.push(`<text x="${x + COL_W - 8}" y="${y + 16}" text-anchor="end" class="font info-txt" fill="#1d4ed8">${escapeXml(match.winType)}</text>`);
       }
 
-      // Blue Row
       const blueY = y + INFO_BAR_H;
       const p1Won = match.status === 'completed' && match.winnerId && match.p1?.id === match.winnerId;
       const p1Lost = match.status === 'completed' && match.winnerId && match.p1?.id !== match.winnerId;
@@ -259,7 +266,7 @@ export function exportBracketSvg({
       parts.push(`<rect x="${x}" y="${blueY}" width="4" height="${ROW_H}" fill="#2563eb" />`);
       parts.push(`<line x1="${x}" y1="${blueY + ROW_H}" x2="${x + COL_W}" y2="${blueY + ROW_H}" stroke="#e2e8f0" stroke-width="1" />`);
 
-      const p1Label = match.p1 ? truncateText(match.p1.name, 25) : getFeedingPlaceholder(true, match);
+      const p1Label = match.p1 ? truncateText(match.p1.name, 25) : placeholderFn(true, match);
       const p1Cls = p1Won ? 'comp-winner' : (p1Lost ? 'comp-loser' : 'comp-name');
       parts.push(`<text x="${x + 12}" y="${blueY + 17}" class="font ${p1Cls}">${escapeXml(p1Label)}</text>`);
       if (match.p1?.club) {
@@ -269,7 +276,6 @@ export function exportBracketSvg({
         parts.push(`<text x="${x + COL_W - 10}" y="${blueY + 23}" text-anchor="end" class="score-blue">${escapeXml(match.score1)}</text>`);
       }
 
-      // Red Row
       const redY = blueY + ROW_H;
       const p2Won = match.status === 'completed' && match.winnerId && match.p2?.id === match.winnerId;
       const p2Lost = match.status === 'completed' && match.winnerId && match.p2?.id !== match.winnerId;
@@ -278,7 +284,7 @@ export function exportBracketSvg({
       }
       parts.push(`<rect x="${x}" y="${redY}" width="4" height="${ROW_H}" fill="#dc2626" />`);
 
-      const p2Label = match.p2 ? truncateText(match.p2.name, 25) : getFeedingPlaceholder(false, match);
+      const p2Label = match.p2 ? truncateText(match.p2.name, 25) : placeholderFn(false, match);
       const p2Cls = p2Won ? 'comp-winner' : (p2Lost ? 'comp-loser' : 'comp-name');
       parts.push(`<text x="${x + 12}" y="${redY + 17}" class="font ${p2Cls}">${escapeXml(p2Label)}</text>`);
       if (match.p2?.club) {
@@ -290,7 +296,6 @@ export function exportBracketSvg({
     });
   });
 
-  // Podium Box at bottom-right
   if (podium) {
     const podiumRows = [
       { rank: '1st', name: podium.first?.name || '' },
@@ -324,4 +329,548 @@ export function exportBracketSvg({
   const dateTag = new Date().toISOString().slice(0, 10);
   const filename = `${sanitizeFilename(divisionName, 'bracket')}_bracket_${dateTag}.svg`;
   downloadBlob(parts.join('\n'), filename, 'image/svg+xml;charset=utf-8');
+}
+
+// ---------- Vector PDF Export (Single & All-Brackets Multi-Page PDF) ----------
+
+const PT_PER_MM = 2.8346;
+
+function fitPdfText(doc, text, maxWidthMm) {
+  const raw = String(text ?? '');
+  if (!raw || maxWidthMm <= 2) return '';
+  if (doc.getTextWidth(raw) <= maxWidthMm) return raw;
+  let clipped = raw;
+  while (clipped.length > 1 && doc.getTextWidth(`${clipped}…`) > maxWidthMm) {
+    clipped = clipped.slice(0, -1);
+  }
+  return clipped.length > 0 ? `${clipped}…` : '';
+}
+
+function drawPdfStepLine(doc, x1, y1, x2, y2) {
+  if (Math.abs(y2 - y1) < 0.15) {
+    doc.line(x1, y1, x2, y2);
+    return;
+  }
+  const xm = (x1 + x2) / 2;
+  doc.line(x1, y1, xm, y1);
+  doc.line(xm, y1, xm, y2);
+  doc.line(xm, y2, x2, y2);
+}
+
+function drawPdfMatchCard(doc, {
+  match,
+  x,
+  y,
+  w,
+  h,
+  infoH,
+  rowH,
+  scale,
+  roundTitle,
+  placeholderP1,
+  placeholderP2,
+  exitBadge
+}) {
+  const rPt = Math.max(0.5, 5 * scale);
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(Math.max(0.18, 0.9 * scale));
+  doc.roundedRect(x, y, w, h, rPt, rPt, 'FD');
+
+  // Info bar background
+  doc.setFillColor(248, 250, 252);
+  doc.rect(x + 0.12, y + 0.12, w - 0.24, infoH - 0.12, 'F');
+  doc.setDrawColor(226, 232, 240);
+  doc.line(x, y + infoH, x + w, y + infoH);
+
+  const infoFontPt = Math.max(5.0, Math.min(8.5, infoH * PT_PER_MM * 0.52));
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(infoFontPt);
+  doc.setTextColor(71, 85, 105);
+  const infoText = `Match ${match.matchNo || '-'} • ${roundTitle}`;
+  doc.text(fitPdfText(doc, infoText, w - 12 * scale), x + 6 * scale, y + infoH * 0.68);
+
+  if (match.status === 'completed' && match.winType) {
+    doc.setTextColor(29, 78, 216);
+    doc.text(String(match.winType), x + w - 5 * scale, y + infoH * 0.68, { align: 'right' });
+  }
+
+  const nameFontPt = Math.max(5.4, Math.min(9.5, rowH * PT_PER_MM * 0.42));
+  const clubFontPt = Math.max(4.5, Math.min(7.5, rowH * PT_PER_MM * 0.30));
+  const scoreFontPt = Math.max(5.8, Math.min(10, rowH * PT_PER_MM * 0.45));
+
+  const renderCornerRow = (rowY, comp, isBlue, placeholderText, hasBottomBorder) => {
+    const isWon = match.status === 'completed' && match.winnerId && comp?.id === match.winnerId;
+    const isLost = match.status === 'completed' && match.winnerId && comp?.id !== match.winnerId;
+    const score = isBlue ? match.score1 : match.score2;
+    const showScore = match.status === 'completed' && score !== null && score !== undefined;
+
+    if (isWon) {
+      if (isBlue) doc.setFillColor(239, 246, 255);
+      else doc.setFillColor(254, 242, 242);
+      doc.rect(x + 3.5 * scale, rowY + 0.1, w - 3.6 * scale, rowH - 0.2, 'F');
+    }
+
+    if (isBlue) doc.setFillColor(37, 99, 235);
+    else doc.setFillColor(220, 38, 38);
+    doc.rect(x, rowY, Math.max(0.7, 4 * scale), rowH, 'F');
+
+    if (hasBottomBorder) {
+      doc.setDrawColor(226, 232, 240);
+      doc.line(x, rowY + rowH, x + w, rowY + rowH);
+    }
+
+    const textMaxW = w - (showScore ? 26 : 14) * scale;
+    const textX = x + 9 * scale;
+    const label = comp?.name || placeholderText;
+    doc.setFont('helvetica', isWon ? 'bold' : 'normal');
+    doc.setFontSize(nameFontPt);
+    if (isLost) doc.setTextColor(148, 163, 184);
+    else if (comp?.name) doc.setTextColor(15, 23, 42);
+    else doc.setTextColor(100, 116, 139);
+
+    const fittedName = fitPdfText(doc, label, textMaxW);
+    const nameBaselineY = comp?.club ? rowY + rowH * 0.47 : rowY + rowH * 0.62;
+    doc.text(fittedName, textX, nameBaselineY);
+
+    if (isLost && fittedName) {
+      const lw = doc.getTextWidth(fittedName);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(Math.max(0.14, 0.45 * scale));
+      doc.line(textX, nameBaselineY - 0.7, textX + lw, nameBaselineY - 0.7);
+    }
+
+    if (comp?.club) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(clubFontPt);
+      doc.setTextColor(100, 116, 139);
+      doc.text(fitPdfText(doc, comp.club, textMaxW), textX, rowY + rowH * 0.82);
+    }
+
+    if (showScore) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(scoreFontPt);
+      if (isBlue) doc.setTextColor(37, 99, 235);
+      else doc.setTextColor(220, 38, 38);
+      doc.text(String(score), x + w - 5 * scale, rowY + rowH * 0.62, { align: 'right' });
+    }
+  };
+
+  renderCornerRow(y + infoH, match.p1, true, placeholderP1, true);
+  renderCornerRow(y + infoH + rowH, match.p2, false, placeholderP2, false);
+
+  if (exitBadge) {
+    const badgeW = 92 * scale;
+    const badgeH = 18 * scale;
+    const bx = x + w + 6 * scale;
+    const by = y + (h - badgeH) / 2;
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(bx, by, badgeW, badgeH, 1, 1, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(Math.max(4.6, Math.min(7.5, badgeH * PT_PER_MM * 0.52)));
+    doc.setTextColor(255, 255, 255);
+    doc.text(`-> ${exitBadge}`, bx + 4 * scale, by + badgeH * 0.68);
+  }
+}
+
+function drawPdfPodiumBox(doc, { podium, numSemiMatches, boxX, boxY, scale }) {
+  if (!podium) return;
+  const rows = [
+    { rank: '1st', name: podium.first?.name || '', bold: Boolean(podium.first) },
+    { rank: '2nd', name: podium.second?.name || '', bold: false }
+  ];
+  if (numSemiMatches >= 1) rows.push({ rank: '3rd', name: podium.bronze1?.name || '', bold: false });
+  if (numSemiMatches >= 2) rows.push({ rank: '3rd', name: podium.bronze2?.name || '', bold: false });
+
+  const boxW = 260 * scale;
+  const rowH = 26 * scale;
+  const boxH = rows.length * rowH;
+
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(Math.max(0.2, 1.0 * scale));
+  doc.roundedRect(boxX, boxY, boxW, boxH, Math.max(0.5, 5 * scale), Math.max(0.5, 5 * scale), 'FD');
+
+  const labelW = 44 * scale;
+  const fontPt = Math.max(5.5, Math.min(9.2, rowH * PT_PER_MM * 0.48));
+
+  rows.forEach((r, idx) => {
+    const ry = boxY + idx * rowH;
+    doc.setFillColor(248, 250, 252);
+    doc.rect(boxX + 0.15, ry + 0.15, labelW - 0.15, rowH - 0.3, 'F');
+    if (idx > 0) {
+      doc.setDrawColor(226, 232, 240);
+      doc.line(boxX, ry, boxX + boxW, ry);
+    }
+    doc.setDrawColor(203, 213, 225);
+    doc.line(boxX + labelW, ry, boxX + labelW, ry + rowH);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(fontPt);
+    doc.setTextColor(51, 65, 85);
+    doc.text(r.rank, boxX + labelW / 2, ry + rowH * 0.65, { align: 'center' });
+
+    doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
+    doc.setTextColor(15, 23, 42);
+    doc.text(fitPdfText(doc, r.name, boxW - labelW - 10 * scale), boxX + labelW + 6 * scale, ry + rowH * 0.65);
+  });
+}
+
+function buildPdfPagesForDivision(div, rawRounds, courtNo) {
+  const { processedRounds, columnHeight, containerWidth, lines } = computeBracketLayout(rawRounds);
+  if (!processedRounds || processedRounds.length === 0) return [];
+
+  const podium = getBracketPodium(processedRounds);
+  const semiRound = processedRounds[processedRounds.length - 2];
+  const numSemiMatches = semiRound ? semiRound.filter(m => m.status !== 'walkover').length : 0;
+  const isLarge = processedRounds[0].length > 8;
+
+  if (isLarge) {
+    const subPages = computeLargeBracketPages(processedRounds);
+    return subPages.map((page) => ({
+      kind: 'large',
+      divisionId: div.id,
+      divisionName: div.name,
+      event: div.event || 'Kyorugi',
+      categoryType: div.categoryType || 'Regular',
+      competitorsCount: div.count ?? div.competitors?.length ?? 0,
+      courtNo: courtNo || '',
+      subTitle: page.name,
+      processedRounds,
+      page,
+      podium: page.isFinals ? podium : null,
+      numSemiMatches
+    }));
+  }
+
+  return [{
+    kind: 'standard',
+    divisionId: div.id,
+    divisionName: div.name,
+    event: div.event || 'Kyorugi',
+    categoryType: div.categoryType || 'Regular',
+    competitorsCount: div.count ?? div.competitors?.length ?? 0,
+    courtNo: courtNo || '',
+    subTitle: '',
+    processedRounds,
+    columnHeight,
+    containerWidth,
+    lines,
+    podium,
+    numSemiMatches
+  }];
+}
+
+function drawPdfPageContent(doc, spec, pageNum, totalPages, logoInfo) {
+  const PAGE_W = 297;
+  const PAGE_H = 210;
+  const MARGIN_X = 10;
+
+  // Header
+  const titleText = `${spec.divisionName || 'Division Bracket'}${spec.courtNo ? ` - Court ${spec.courtNo}` : ''}${spec.subTitle ? ` — ${spec.subTitle}` : ''}`;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12.5);
+  doc.setTextColor(29, 78, 216);
+  const maxTitleW = logoInfo ? PAGE_W - MARGIN_X * 2 - 42 : PAGE_W - MARGIN_X * 2 - 36;
+  doc.text(fitPdfText(doc, titleText, maxTitleW), MARGIN_X, 13);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(100, 116, 139);
+  const compLabel = spec.competitorsCount === 1 ? '1 Competitor (Single Entry)' : `${spec.competitorsCount} Competitors`;
+  const subText = `${spec.event} • ${spec.categoryType} • ${compLabel}`;
+  doc.text(fitPdfText(doc, subText, maxTitleW), MARGIN_X, 18.2);
+
+  if (logoInfo?.dataUrl) {
+    try {
+      const targetH = 10;
+      const targetW = Math.min(36, targetH * (logoInfo.ratio || 2.5));
+      doc.addImage(logoInfo.dataUrl, 'PNG', PAGE_W - MARGIN_X - targetW, 9, targetW, targetH);
+    } catch {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
+      doc.text('KYORIX', PAGE_W - MARGIN_X, 15, { align: 'right' });
+    }
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text('KYORIX', PAGE_W - MARGIN_X, 15, { align: 'right' });
+  }
+
+  doc.setDrawColor(37, 99, 235);
+  doc.setLineWidth(0.5);
+  doc.line(MARGIN_X, 21.5, PAGE_W - MARGIN_X, 21.5);
+
+  // Canvas area
+  const availW = PAGE_W - MARGIN_X * 2;
+  const availY = 24;
+  const availH = PAGE_H - availY - 12;
+
+  if (spec.kind === 'large') {
+    const page = spec.page;
+    const scale = Math.min(availW / page.width, availH / page.height);
+    const offsetX = MARGIN_X + (availW - page.width * scale) / 2;
+    const offsetY = availY + Math.max(0, (availH - page.height * scale) / 2);
+
+    doc.setDrawColor(51, 65, 85);
+    doc.setLineWidth(Math.max(0.22, 1.4 * scale));
+    (page.lines || []).forEach(ln => {
+      drawPdfStepLine(
+        doc,
+        offsetX + ln.x1 * scale,
+        offsetY + ln.y1 * scale,
+        offsetX + ln.x2 * scale,
+        offsetY + ln.y2 * scale
+      );
+    });
+
+    page.rounds.forEach((round, rIndex) => {
+      const isPoolFinalRound = !page.isFinals && rIndex === page.rounds.length - 1;
+      const colPxX = page.isFinals ? (rIndex === 0 ? 40 : 360) : (P_MARGIN + rIndex * P_COL_STEP);
+      const colX = offsetX + colPxX * scale;
+      const hdrY = offsetY + (page.isFinals ? 40 : P_MARGIN) * scale;
+      const colW = P_COL_W * scale;
+
+      const rHeader = page.isFinals
+        ? (rIndex === 0 ? 'Semifinals' : 'Championship Final')
+        : getRoundHeader(round[0].roundIndex, page.totalRoundsCount);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(Math.max(5.5, Math.min(9.5, 11 * scale * PT_PER_MM * 0.85)));
+      doc.setTextColor(51, 65, 85);
+      doc.text(rHeader.toUpperCase(), colX, hdrY + 2.5);
+
+      round.forEach((match) => {
+        if (!page.isFinals && match.status === 'walkover') return;
+        const exitBadge = isPoolFinalRound
+          ? (page.isPoolA
+            ? (match.localMatchIndex === 0 ? 'To SF 1 (Blue)' : 'To SF 1 (Red)')
+            : (match.localMatchIndex === 0 ? 'To SF 2 (Blue)' : 'To SF 2 (Red)'))
+          : '';
+        drawPdfMatchCard(doc, {
+          match,
+          x: colX,
+          y: offsetY + match.py * scale,
+          w: colW,
+          h: P_CARD_H * scale,
+          infoH: P_INFO_BAR_H * scale,
+          rowH: P_ROW_H * scale,
+          scale,
+          roundTitle: page.isFinals ? (rIndex === 0 ? 'Semifinal' : 'Final') : getRoundHeader(match.roundIndex, page.totalRoundsCount),
+          placeholderP1: getFeedingPlaceholderText(true, match, spec.processedRounds, page),
+          placeholderP2: getFeedingPlaceholderText(false, match, spec.processedRounds, page),
+          exitBadge
+        });
+      });
+    });
+
+    if (page.isFinals && spec.podium) {
+      drawPdfPodiumBox(doc, {
+        podium: spec.podium,
+        numSemiMatches: spec.numSemiMatches,
+        boxX: offsetX + 680 * scale,
+        boxY: offsetY + 60 * scale,
+        scale
+      });
+    }
+  } else {
+    const podiumRowsCount = 2 + (spec.numSemiMatches >= 1 ? 1 : 0) + (spec.numSemiMatches >= 2 ? 1 : 0);
+    const podiumH = spec.podium ? podiumRowsCount * 26 + 24 : 0;
+    const logicalW = Math.max(spec.containerWidth, 900);
+    const logicalH = Math.max(spec.columnHeight, podiumH + 120);
+    const scale = Math.min(availW / logicalW, availH / logicalH);
+    const offsetX = MARGIN_X + (availW - logicalW * scale) / 2;
+    const offsetY = availY + Math.max(0, (availH - logicalH * scale) / 2);
+
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(Math.max(0.22, 1.4 * scale));
+    (spec.lines || []).forEach(ln => {
+      drawPdfStepLine(
+        doc,
+        offsetX + ln.x1 * scale,
+        offsetY + ln.y1 * scale,
+        offsetX + ln.x2 * scale,
+        offsetY + ln.y2 * scale
+      );
+    });
+
+    const totalRounds = spec.processedRounds.length;
+    spec.processedRounds.forEach((round, rIndex) => {
+      const colX = offsetX + (MARGIN + rIndex * COL_STEP) * scale;
+      const colW = COL_W * scale;
+      const roundTitle = getRoundHeader(rIndex, totalRounds);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(Math.max(5.5, Math.min(9.5, 11 * scale * PT_PER_MM * 0.85)));
+      doc.setTextColor(100, 116, 139);
+      doc.text(roundTitle.toUpperCase(), colX + colW / 2, offsetY + (MARGIN + 12) * scale, { align: 'center' });
+      doc.setDrawColor(226, 232, 240);
+      doc.line(colX, offsetY + (MARGIN + 22) * scale, colX + colW, offsetY + (MARGIN + 22) * scale);
+
+      round.forEach((match) => {
+        if (match.status === 'walkover') return;
+        drawPdfMatchCard(doc, {
+          match,
+          x: colX,
+          y: offsetY + match.y * scale,
+          w: colW,
+          h: CARD_H * scale,
+          infoH: INFO_BAR_H * scale,
+          rowH: ROW_H * scale,
+          scale,
+          roundTitle,
+          placeholderP1: getFeedingPlaceholderText(true, match, spec.processedRounds),
+          placeholderP2: getFeedingPlaceholderText(false, match, spec.processedRounds),
+          exitBadge: ''
+        });
+      });
+    });
+
+    if (spec.podium) {
+      const boxW = 260 * scale;
+      const boxH = podiumRowsCount * 26 * scale;
+      const boxX = offsetX + (logicalW - MARGIN) * scale - boxW;
+      const boxY = offsetY + Math.max((MARGIN + 36) * scale, logicalH * scale - boxH - 12 * scale);
+      drawPdfPodiumBox(doc, {
+        podium: spec.podium,
+        numSemiMatches: spec.numSemiMatches,
+        boxX,
+        boxY,
+        scale
+      });
+    }
+  }
+
+  // Footer
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.25);
+  doc.line(MARGIN_X, PAGE_H - 9.5, PAGE_W - MARGIN_X, PAGE_H - 9.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Generated ${new Date().toLocaleDateString()} • Kyorix Tournament Manager`, MARGIN_X, PAGE_H - 5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Page ${pageNum} of ${totalPages}`, PAGE_W - MARGIN_X, PAGE_H - 5, { align: 'right' });
+}
+
+async function loadImageAsDataUrl(src) {
+  if (typeof window === 'undefined' || !src) return null;
+  try {
+    return await new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || 200;
+          canvas.height = img.naturalHeight || 80;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          resolve({
+            dataUrl: canvas.toDataURL('image/png'),
+            ratio: canvas.width / Math.max(1, canvas.height)
+          });
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Builds a jsPDF instance containing every bracket page for the given division specs.
+ * Exported directly so automated tests can verify exact page count and non-empty PDF output.
+ */
+export async function buildBracketsPdfDoc(entries, { logoSrc = null } = {}) {
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+
+  const allPageSpecs = [];
+  for (const entry of entries) {
+    const pages = buildPdfPagesForDivision(entry.division, entry.rounds, entry.courtNo);
+    allPageSpecs.push(...pages);
+  }
+
+  if (allPageSpecs.length === 0) {
+    return { doc, pageCount: 0 };
+  }
+
+  const logoInfo = logoSrc ? await loadImageAsDataUrl(logoSrc) : null;
+  const totalPages = allPageSpecs.length;
+
+  allPageSpecs.forEach((spec, idx) => {
+    if (idx > 0) doc.addPage('a4', 'landscape');
+    drawPdfPageContent(doc, spec, idx + 1, totalPages, logoInfo);
+  });
+
+  return { doc, pageCount: doc.getNumberOfPages() };
+}
+
+/**
+ * Downloads a crisp single-division PDF (handles 1-athlete, <=16, and >16 multi-page brackets).
+ */
+export async function exportBracketPdf({ divisionId, divisionName, courtNo, rounds, event, categoryType, competitorsCount, logoSrc }) {
+  if (!rounds || rounds.length === 0) return { pageCount: 0 };
+  const entry = {
+    division: {
+      id: divisionId || 'division',
+      name: divisionName || 'Tournament Bracket',
+      event: event || 'Kyorugi',
+      categoryType: categoryType || 'Regular',
+      count: competitorsCount ?? 0
+    },
+    rounds,
+    courtNo
+  };
+  const { doc, pageCount } = await buildBracketsPdfDoc([entry], { logoSrc });
+  if (pageCount === 0) return { pageCount: 0 };
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const filename = `${sanitizeFilename(divisionName, 'bracket')}_bracket_${dateTag}.pdf`;
+  downloadBlob(doc.output('blob'), filename, 'application/pdf');
+  return { pageCount, filename };
+}
+
+/**
+ * Downloads ALL divisions/weight categories (including 1-athlete categories & 3-page large brackets)
+ * at once into a single multi-page PDF with zero missing pages.
+ */
+export async function exportAllBracketsPdf({
+  divisionsList,
+  brackets = {},
+  divisionCourts = {},
+  filenameLabel = 'all_tournament_brackets',
+  logoSrc = null
+}) {
+  const divs = Array.isArray(divisionsList) ? divisionsList : [];
+  if (divs.length === 0) return { pageCount: 0, divisionCount: 0 };
+
+  const entries = [];
+  for (const div of divs) {
+    const existingRounds = brackets[div.id];
+    const rounds = Array.isArray(existingRounds) && existingRounds.length > 0
+      ? existingRounds
+      : generateBracket(div.competitors || []);
+    if (rounds.length > 0) {
+      entries.push({
+        division: div,
+        rounds,
+        courtNo: divisionCourts[div.id] || ''
+      });
+    }
+  }
+
+  const { doc, pageCount } = await buildBracketsPdfDoc(entries, { logoSrc });
+  if (pageCount === 0) return { pageCount: 0, divisionCount: 0 };
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const filename = `${sanitizeFilename(filenameLabel, 'all_tournament_brackets')}_${dateTag}.pdf`;
+  downloadBlob(doc.output('blob'), filename, 'application/pdf');
+  return { pageCount, divisionCount: entries.length, filename };
 }

@@ -160,6 +160,28 @@ export function buildAcademySeparatedSlots(competitors, bracketSize) {
 export function generateBracket(competitors) {
   if (!competitors || competitors.length === 0) return [];
 
+  // Single-athlete weight category: create a visible 1-match Final auto-awarded via BYE
+  if (competitors.length === 1) {
+    const solo = competitors[0];
+    return [[{
+      id: 'match_0_0',
+      p1: solo,
+      p2: null,
+      score1: null,
+      score2: null,
+      winnerId: solo.id,
+      winType: 'BYE',
+      status: 'completed',
+      isSingleCompetitor: true,
+      roundIndex: 0,
+      matchIndex: 0,
+      matchNo: 1,
+      nextMatchId: null,
+      nextMatchPosition: 'p1',
+      drawId: `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+    }]];
+  }
+
   const n = competitors.length;
   // Find next power of 2
   let m = 2;
@@ -437,9 +459,15 @@ export function rebuildBracketState(rounds) {
     const nextRound = rounds[r + 1];
 
     for (const match of currentRound) {
-      // If Round 0 has walkovers (byes) set them
+      // If Round 0 has walkovers (byes) set them (except single-athlete unopposed finals)
       if (r === 0) {
-        if (match.p1 && !match.p2) {
+        const isSoloFinal = rounds.length === 1 && currentRound.length === 1 && Boolean(match.p1 && !match.p2);
+        if (isSoloFinal) {
+          match.winnerId = match.p1.id;
+          match.winType = match.winType || 'BYE';
+          match.status = 'completed';
+          match.isSingleCompetitor = true;
+        } else if (match.p1 && !match.p2) {
           match.winnerId = match.p1.id;
           match.status = 'walkover';
         } else if (!match.p1 && match.p2) {

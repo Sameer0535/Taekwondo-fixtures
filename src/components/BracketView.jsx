@@ -2,61 +2,40 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import MatchModal from './MatchModal';
 import kyorixLogo from '../assets/kyorix-logo.png';
 import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState } from '../utils/bracketBuilder';
-import { exportBracketSvg } from '../utils/downloadUtils';
+import {
+  CARD_H,
+  COL_W,
+  COL_STEP,
+  MARGIN,
+  P_CARD_H,
+  P_COL_W,
+  P_COL_STEP,
+  P_INFO_BAR_H,
+  P_MARGIN,
+  P_ROW_H,
+  computeBracketLayout,
+  computeLargeBracketPages,
+  getBracketPodium,
+  getFeedingPlaceholderText,
+  getRoundHeader
+} from '../utils/bracketLayout';
+import { exportBracketSvg, exportBracketPdf } from '../utils/downloadUtils';
 import { nocToIso } from '../utils/countries';
 
-// Helper to draw a perfect step path with rounded corners
-const getStepPath = (x1, y1, x2, y2) => {
-  const dx = Math.abs(x2 - x1);
-  const dy = Math.abs(y2 - y1);
-  if (dy < 2) {
-    return `M ${x1} ${y1} H ${x2}`;
-  }
-
-  const xmid = (x1 + x2) / 2;
-  const r = Math.min(8, dy / 2, dx / 2);
-  const isGoingDown = y2 > y1;
-  const vertDir = isGoingDown ? 1 : -1;
-
-  const y1_corner = y1 + r * vertDir;
-  const y2_corner = y2 - r * vertDir;
-
-  return `M ${x1} ${y1} H ${xmid - r} Q ${xmid} ${y1}, ${xmid} ${y1_corner} V ${y2_corner} Q ${xmid} ${y2}, ${xmid + r} ${y2} H ${x2}`;
-};
-
-// Interactive layout constants — MUST stay in sync with CSS card dimensions
-const CARD_H = 100;
-const GAP = 14;
-const SLOT = CARD_H + GAP;
-const HEADER = 50;
-const COL_W = 260;
-const COL_GAP = 64;
-const COL_STEP = COL_W + COL_GAP;
-const MARGIN = 48;
-
-const INFO_BAR_H = 24;
-const ROW_H = 38;
-const CARD_MID = CARD_H / 2;
-const BLUE_SLOT_MID = INFO_BAR_H + ROW_H / 2;
-const RED_SLOT_MID = INFO_BAR_H + ROW_H + ROW_H / 2;
-
-// Large bracket print layout constants
-const P_CARD_H = 74;
-const P_GAP = 8;
-const P_SLOT = P_CARD_H + P_GAP;
-const P_COL_W = 240;
-const P_COL_GAP = 40;
-const P_COL_STEP = P_COL_W + P_COL_GAP;
-const P_MARGIN = 24;
-const P_HEADER = 36;
-const P_CARD_MID = P_CARD_H / 2;
-const P_INFO_BAR_H = 18;
-const P_ROW_H = 28;
-const P_BLUE_MID = P_INFO_BAR_H + P_ROW_H / 2;
-const P_RED_MID = P_INFO_BAR_H + P_ROW_H + P_ROW_H / 2;
-
-function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, onRegenerate, hideHeaderTitle = false }) {
+function BracketView({
+  divisionId,
+  divisionName,
+  courtNo,
+  rounds,
+  event,
+  categoryType,
+  competitorsCount,
+  setBrackets,
+  onRegenerate,
+  hideHeaderTitle = false
+}) {
   const [selectedMatch, setSelectedMatch] = useState(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   // Hover Path Tracking State
   const [hoveredCompetitorId, setHoveredCompetitorId] = useState(null);
@@ -68,50 +47,10 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
   const dragStart = useRef({ x: 0, y: 0 });
   const containerRef = useRef(null);
 
-  // Dynamic tree positioning layout logic — Forward (leaves → root) approach
-  const { processedRounds, columnHeight, containerWidth } = useMemo(() => {
-    if (!rounds || rounds.length === 0) return { processedRounds: [], columnHeight: 400, containerWidth: 400 };
-    
-    const cloned = JSON.parse(JSON.stringify(rounds));
-    assignActiveMatchNumbers(cloned);
-    const totalRounds = cloned.length;
-    
-    // 1. Position Round 0 (leaf) matches evenly from the top
-    for (let m = 0; m < cloned[0].length; m++) {
-      cloned[0][m].y = MARGIN + HEADER + m * SLOT;
-    }
-    
-    // 2. Each subsequent round: center between its two children
-    for (let r = 1; r < totalRounds; r++) {
-      for (let m = 0; m < cloned[r].length; m++) {
-        const topChild = cloned[r - 1][m * 2];
-        const botChild = cloned[r - 1][m * 2 + 1];
-        
-        if (!topChild || !botChild) {
-          cloned[r][m].y = MARGIN + HEADER;
-          continue;
-        }
-        
-        const topActive = topChild.status !== 'walkover';
-        const botActive = botChild.status !== 'walkover';
-        
-        if (topActive && botActive) {
-          cloned[r][m].y = (topChild.y + botChild.y) / 2;
-        } else if (topActive && !botActive) {
-          cloned[r][m].y = topChild.y;
-        } else if (!topActive && botActive) {
-          cloned[r][m].y = botChild.y;
-        } else {
-          cloned[r][m].y = (topChild.y + botChild.y) / 2;
-        }
-      }
-    }
-    
-    const colHeight = Math.max(480, MARGIN + HEADER + (cloned[0].length - 1) * SLOT + CARD_H + MARGIN);
-    const contWidth = MARGIN + totalRounds * COL_W + (totalRounds - 1) * COL_GAP + MARGIN;
-    
-    return { processedRounds: cloned, columnHeight: colHeight, containerWidth: contWidth };
-  }, [rounds]);
+  const { processedRounds, columnHeight, containerWidth, lines: baseLines } = useMemo(
+    () => computeBracketLayout(rounds),
+    [rounds]
+  );
 
   // Reset zoom & pan and automatically fit scale to device width
   useEffect(() => {
@@ -330,14 +269,6 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
     }
   };
 
-  const getRoundHeader = (rIndex, totalRounds) => {
-    const remaining = totalRounds - 1 - rIndex;
-    if (remaining === 0) return "Final";
-    if (remaining === 1) return "Semifinal";
-    if (remaining === 2) return "Quarterfinal";
-    return `Round of ${Math.pow(2, remaining + 1)}`;
-  };
-
   const getFlagCode = (comp) => {
     if (!comp) return null;
     if (comp.country) {
@@ -360,45 +291,9 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
     return 'in';
   };
 
-  const finalRound = rounds[rounds.length - 1];
-  const finalMatch = finalRound?.[0];
-
-  const getPodium = () => {
-    const first = (finalMatch?.status === 'completed' && finalMatch.winnerId) ? (finalMatch.winnerId === finalMatch.p1?.id ? finalMatch.p1 : finalMatch.p2) : null;
-    const second = (finalMatch?.status === 'completed' && finalMatch.winnerId) ? (finalMatch.winnerId === finalMatch.p1?.id ? finalMatch.p2 : finalMatch.p1) : null;
-    
-    let bronze1 = null;
-    let bronze2 = null;
-
-    const semiRound = rounds[rounds.length - 2];
-    if (semiRound) {
-      const m1 = semiRound[0];
-      const m2 = semiRound[1];
-      
-      if (m1 && m1.winnerId) {
-        const loser = m1.winnerId === m1.p1?.id ? m1.p2 : m1.p1;
-        if (loser && loser.name) {
-          bronze1 = loser;
-        }
-      }
-      if (m2 && m2.winnerId) {
-        const loser = m2.winnerId === m2.p1?.id ? m2.p2 : m2.p1;
-        if (loser && loser.name) {
-          bronze2 = loser;
-        }
-      }
-    }
-
-    return { first, second, bronze1, bronze2 };
-  };
-
-  const getFeedingPlaceholder = (isP1, match) => {
-    if (match.roundIndex === 0) return 'TBD';
-    const mIdx = match.originalMatchIndex !== undefined ? match.originalMatchIndex : match.matchIndex;
-    const feedingMatchIndex = mIdx * 2 + (isP1 ? 0 : 1);
-    const feedingMatch = processedRounds[match.roundIndex - 1]?.[feedingMatchIndex];
-    return feedingMatch && feedingMatch.matchNo != null ? `W${feedingMatch.matchNo}` : 'TBD';
-  };
+  const getFeedingPlaceholder = (isP1, match) => (
+    getFeedingPlaceholderText(isP1, match, processedRounds)
+  );
 
   const getMatchTooltip = (match) => {
     if (match.status !== 'completed') return 'Click to score match';
@@ -431,181 +326,50 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
     return classes;
   };
 
-  const podium = getPodium();
+  const podium = getBracketPodium(processedRounds);
   const semiRound = rounds[rounds.length - 2];
   const numSemiMatches = semiRound ? semiRound.filter(m => m.status !== 'walkover').length : 0;
 
-  // Connection lines for interactive main bracket
   const lines = useMemo(() => {
-    if (processedRounds.length === 0) return [];
-    const collected = [];
+    return baseLines.map((ln) => ({
+      d: ln.d,
+      highlighted: Boolean(
+        hoveredCompetitorId && (
+          (ln.match.p1?.id === hoveredCompetitorId && ln.match.winnerId === ln.match.p1.id) ||
+          (ln.match.p2?.id === hoveredCompetitorId && ln.match.winnerId === ln.match.p2.id)
+        )
+      )
+    }));
+  }, [baseLines, hoveredCompetitorId]);
 
-    for (let r = 0; r < processedRounds.length - 1; r++) {
-      const round = processedRounds[r];
-      const nextRound = processedRounds[r + 1];
-
-      for (const match of round) {
-        if (match.status === 'walkover') continue;
-
-        const nextMatchIdx = Math.floor(match.matchIndex / 2);
-        const nextMatch = nextRound[nextMatchIdx];
-        if (!nextMatch || nextMatch.status === 'walkover') continue;
-
-        const isTopBranch = match.matchIndex % 2 === 0;
-
-        const x1 = MARGIN + r * COL_STEP + COL_W;
-        const x2 = MARGIN + (r + 1) * COL_STEP;
-
-        const y1 = match.y + CARD_MID;
-        const y2 = nextMatch.y + (isTopBranch ? BLUE_SLOT_MID : RED_SLOT_MID);
-
-        const d = getStepPath(x1, y1, x2, y2);
-
-        const highlighted = hoveredCompetitorId && (
-          (match.p1?.id === hoveredCompetitorId && match.winnerId === match.p1.id) ||
-          (match.p2?.id === hoveredCompetitorId && match.winnerId === match.p2.id)
-        );
-
-        collected.push({ d, highlighted });
-      }
-    }
-
-    return collected;
-  }, [processedRounds, hoveredCompetitorId]);
-
-  // Large Bracket Print Slicing (Pool A, Pool B, Finals & Semifinals)
   const isLargeBracket = processedRounds.length > 0 && processedRounds[0].length > 8;
 
-  const printPages = useMemo(() => {
-    if (!isLargeBracket || !processedRounds || processedRounds.length === 0) return [];
-    const totalRounds = processedRounds.length;
-    if (totalRounds < 3) return [];
+  const printPages = useMemo(
+    () => (isLargeBracket ? computeLargeBracketPages(processedRounds) : []),
+    [processedRounds, isLargeBracket]
+  );
 
-    const layoutSubTree = (roundsSubset, isPoolA) => {
-      const laid = roundsSubset.map(round => round.map(m => ({ ...m })));
-      const numLeaves = laid[0].length;
+  const getPrintPlaceholder = (isP1, match, page) => (
+    getFeedingPlaceholderText(isP1, match, processedRounds, page)
+  );
 
-      // 1. Position leaf slots (Round 0)
-      for (let m = 0; m < numLeaves; m++) {
-        laid[0][m].py = P_MARGIN + P_HEADER + m * P_SLOT;
-        laid[0][m].px = P_MARGIN;
-      }
-
-      // 2. Position parents centered between their children
-      for (let r = 1; r < laid.length; r++) {
-        for (let m = 0; m < laid[r].length; m++) {
-          laid[r][m].px = P_MARGIN + r * P_COL_STEP;
-          const topChild = laid[r - 1][m * 2];
-          const botChild = laid[r - 1][m * 2 + 1];
-
-          if (topChild && botChild) {
-            const topActive = topChild.status !== 'walkover';
-            const botActive = botChild.status !== 'walkover';
-
-            if (topActive && botActive) {
-              laid[r][m].py = (topChild.py + botChild.py) / 2;
-            } else if (topActive && !botActive) {
-              laid[r][m].py = topChild.py;
-            } else if (!topActive && botActive) {
-              laid[r][m].py = botChild.py;
-            } else {
-              laid[r][m].py = (topChild.py + botChild.py) / 2;
-            }
-          }
-        }
-      }
-
-      // 3. Generate high-contrast connection lines
-      const lines = [];
-      for (let r = 0; r < laid.length - 1; r++) {
-        const round = laid[r];
-        const nextRound = laid[r + 1];
-
-        for (let mIdx = 0; mIdx < round.length; mIdx++) {
-          const match = round[mIdx];
-          if (match.status === 'walkover') continue;
-
-          const nextMIdx = Math.floor(mIdx / 2);
-          const nextMatch = nextRound[nextMIdx];
-          if (!nextMatch || nextMatch.status === 'walkover') continue;
-
-          const isTopBranch = mIdx % 2 === 0;
-
-          const x1 = match.px + P_COL_W;
-          const x2 = nextMatch.px;
-          const y1 = match.py + P_CARD_MID;
-          const y2 = nextMatch.py + (isTopBranch ? P_BLUE_MID : P_RED_MID);
-
-          lines.push({ d: getStepPath(x1, y1, x2, y2) });
-        }
-      }
-
-      const height = P_MARGIN + P_HEADER + numLeaves * P_SLOT + P_MARGIN;
-      const width = P_MARGIN + laid.length * P_COL_W + (laid.length - 1) * P_COL_GAP + P_MARGIN + 120;
-
-      return { rounds: laid, lines, height, width, isPoolA };
-    };
-
-    // Slice rounds for Pool A (top half) and Pool B (bottom half) up to Quarterfinals
-    const poolARounds = [];
-    const poolBRounds = [];
-    for (let r = 0; r < totalRounds - 2; r++) {
-      const rnd = processedRounds[r];
-      const half = rnd.length / 2;
-      poolARounds.push(rnd.slice(0, half).map((m, i) => ({ ...m, originalMatchIndex: m.matchIndex, localMatchIndex: i })));
-      poolBRounds.push(rnd.slice(half).map((m, i) => ({ ...m, originalMatchIndex: m.matchIndex, localMatchIndex: i })));
+  const handleDownloadSinglePdf = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      await exportBracketPdf({
+        divisionId,
+        divisionName,
+        courtNo,
+        rounds,
+        event,
+        categoryType,
+        competitorsCount,
+        logoSrc: kyorixLogo
+      });
+    } finally {
+      setIsExportingPdf(false);
     }
-
-    const poolA = layoutSubTree(poolARounds, true);
-    const poolB = layoutSubTree(poolBRounds, false);
-
-    // Page 3: Finals & Semifinals (Championship Page)
-    const semiRound = processedRounds[totalRounds - 2];
-    const finalMatchObj = processedRounds[totalRounds - 1][0];
-
-    const finalsRound0 = [
-      { ...semiRound[0], px: 40, py: 110, originalMatchIndex: semiRound[0].matchIndex, localMatchIndex: 0 },
-      { ...semiRound[1], px: 40, py: 320, originalMatchIndex: semiRound[1].matchIndex, localMatchIndex: 1 }
-    ];
-    const finalsRound1 = [
-      { ...finalMatchObj, px: 360, py: 215, originalMatchIndex: finalMatchObj.matchIndex, localMatchIndex: 0 }
-    ];
-
-    const finalsLines = [
-      { d: getStepPath(40 + P_COL_W, 110 + P_CARD_MID, 360, 215 + P_BLUE_MID) },
-      { d: getStepPath(40 + P_COL_W, 320 + P_CARD_MID, 360, 215 + P_RED_MID) }
-    ];
-
-    const finals = {
-      isFinals: true,
-      rounds: [finalsRound0, finalsRound1],
-      lines: finalsLines,
-      width: 1040,
-      height: 520
-    };
-
-    return [
-      { name: "Pool A (Top Half)", ...poolA, totalRoundsCount: totalRounds },
-      { name: "Pool B (Bottom Half)", ...poolB, totalRoundsCount: totalRounds },
-      { name: "Finals & Semifinals", ...finals, totalRoundsCount: totalRounds }
-    ];
-  }, [processedRounds, isLargeBracket]);
-
-  const getPrintPlaceholder = (isP1, match, page) => {
-    if (page?.isFinals) {
-      const totalRounds = processedRounds.length;
-      if (match.roundIndex === totalRounds - 2) {
-        if (match.localMatchIndex === 0) {
-          return isP1 ? 'Pool A QF 1 Winner' : 'Pool A QF 2 Winner';
-        } else {
-          return isP1 ? 'Pool B QF 3 Winner' : 'Pool B QF 4 Winner';
-        }
-      }
-      if (match.roundIndex === totalRounds - 1) {
-        return isP1 ? 'Semifinal 1 Winner' : 'Semifinal 2 Winner';
-      }
-    }
-    return getFeedingPlaceholder(isP1, match);
   };
 
   return (
@@ -649,7 +413,15 @@ function BracketView({ divisionId, divisionName, courtNo, rounds, setBrackets, o
           >
             Download SVG
           </button>
-          <button className="btn btn-primary btn-sm" onClick={handlePrint}>Print / Save PDF</button>
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={handleDownloadSinglePdf}
+            disabled={isExportingPdf}
+            title="Download multi-page crisp PDF for this division"
+          >
+            {isExportingPdf ? 'Generating PDF...' : 'Download PDF'}
+          </button>
+          <button className="btn btn-secondary btn-sm" onClick={handlePrint}>Print</button>
         </div>
       </div>
 
