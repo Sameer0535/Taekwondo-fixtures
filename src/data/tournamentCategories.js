@@ -255,10 +255,12 @@ export const POOMSAE_CATEGORIES = [
   { code: "PO-IND-REG-SEN4", name: "Recognised Individual (Senior IV)", type: "INDIVIDUAL", tier: "REGULAR", ageRange: "Under 59 Yrs (1967–1976)" },
   { code: "PO-IND-REG-MAS1", name: "Recognised Individual (Master I)", type: "INDIVIDUAL", tier: "REGULAR", ageRange: "Under 69 Yrs (1957–1966)" },
   { code: "PO-IND-REG-MAS2", name: "Recognised Individual (Master II)", type: "INDIVIDUAL", tier: "REGULAR", ageRange: "Over 70 Yrs (Born <= 1956)" },
-  // Individual - Freshers
-  { code: "PO-IND-FR-CHILD", name: "Recognised Individual (Children)", type: "INDIVIDUAL", tier: "FRESHERS", ageRange: "Under 12 Yrs (Ages 5–11)" },
-  { code: "PO-IND-FR-SUBJUN", name: "Recognised Individual (Sub Junior)", type: "INDIVIDUAL", tier: "FRESHERS", ageRange: "Ages 10–11 (2013–2014)" },
-  { code: "PO-IND-FR-CADET", name: "Recognised Individual (Cadet)", type: "INDIVIDUAL", tier: "FRESHERS", ageRange: "Ages 12–14 (2010–2012)" },
+  // Individual - Freshers (Colour Belts)
+  { code: "PO-IND-FR-KIDS", name: "Recognised Individual (Kids)", type: "INDIVIDUAL", tier: "FRESHERS", ageRange: "9 yrs and below (Born 2017 and after)" },
+  { code: "PO-IND-FR-JUN1", name: "Recognised Individual (Junior I)", type: "INDIVIDUAL", tier: "FRESHERS", ageRange: "Age 10 to 12 yrs (Born 2014 - 2016)" },
+  { code: "PO-IND-FR-JUN2", name: "Recognised Individual (Junior II)", type: "INDIVIDUAL", tier: "FRESHERS", ageRange: "Age 13 to 15 yrs (Born 2011 - 2013)" },
+  { code: "PO-IND-FR-JUN3", name: "Recognised Individual (Junior III)", type: "INDIVIDUAL", tier: "FRESHERS", ageRange: "Age 16 to 18 yrs (Born 2008 - 2010)" },
+  { code: "PO-IND-FR-SEN1", name: "Recognised Individual (Senior I)", type: "INDIVIDUAL", tier: "FRESHERS", ageRange: "Age 19 and above (Born 2007 and before)" },
   // Pair - Regular
   { code: "PO-PAIR-REG-CHILD", name: "Recognised Mix Pair (Children)", type: "PAIR", tier: "REGULAR", ageRange: "Under 12 Yrs (Born 2014+)" },
   { code: "PO-PAIR-REG-SUBJUN", name: "Recognised Mix Pair (Sub Junior)", type: "PAIR", tier: "REGULAR", ageRange: "Ages 10–11 (2013–2014)" },
@@ -281,6 +283,20 @@ export const POOMSAE_CATEGORIES = [
   { code: "PO-TEAM-FR-CHILD", name: "Recognised Team Male / Female (Children)", type: "TEAM", tier: "FRESHERS", ageRange: "Under 12 Yrs (Ages 5–11)" },
   { code: "PO-TEAM-FR-SUBJUN", name: "Recognised Team Male / Female (Sub Junior)", type: "TEAM", tier: "FRESHERS", ageRange: "Ages 10–11 (2013–2014)" },
   { code: "PO-TEAM-FR-CADET", name: "Recognised Team Male / Female (Cadet)", type: "TEAM", tier: "FRESHERS", ageRange: "Ages 12–14 (2010–2012)" },
+];
+
+export const POOMSAE_FRESHERS_INDIVIDUAL_DIVISIONS = [
+  'Kids (9 yrs and below)',
+  'Junior I (Age 10 to 12 yrs)',
+  'Junior II (Age 13 to 15 yrs)',
+  'Junior III (Age 16 to 18 yrs)',
+  'Senior I (Age 19 and above)'
+];
+
+export const POOMSAE_FRESHERS_PAIR_TEAM_DIVISIONS = [
+  'Children',
+  'Sub Junior',
+  'Cadet'
 ];
 
 export const POOMSAE_STANDARD_DIVISIONS = [
@@ -347,7 +363,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Recognised Individual',
           name: 'Recognised Individual',
-          ageDivisions: POOMSAE_STANDARD_DIVISIONS,
+          ageDivisions: POOMSAE_FRESHERS_INDIVIDUAL_DIVISIONS,
           genders: ['Male', 'Female'],
           hasWeights: false,
           defaultWeight: 'Individual'
@@ -355,7 +371,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Recognised Mix Pair',
           name: 'Recognised Mix Pair',
-          ageDivisions: POOMSAE_STANDARD_DIVISIONS,
+          ageDivisions: POOMSAE_FRESHERS_PAIR_TEAM_DIVISIONS,
           genders: ['Mix Pair'],
           hasWeights: false,
           defaultWeight: 'Mix Pair'
@@ -363,7 +379,7 @@ export const TOURNAMENT_STRUCTURE = {
         {
           id: 'Recognised Team',
           name: 'Recognised Team (3 athletes)',
-          ageDivisions: POOMSAE_STANDARD_DIVISIONS,
+          ageDivisions: POOMSAE_FRESHERS_PAIR_TEAM_DIVISIONS,
           genders: ['Male Team', 'Female Team'],
           hasWeights: false,
           defaultWeight: 'Team of 3'
@@ -404,11 +420,19 @@ export const TOURNAMENT_STRUCTURE = {
       subCategories: [
         {
           id: 'Front Kick',
-          name: 'Speed Kicking - Front Kick',
+          name: 'Speed Kicking Individual - Front Kick',
           ageDivisions: ['Children', 'Sub Junior', 'Cadet', 'Junior', 'Over 17'],
           genders: ['Male', 'Female'],
           hasWeights: false,
           defaultWeight: 'Front Kick'
+        },
+        {
+          id: 'Team',
+          name: 'Speed Kicking Team (3 athletes Team)',
+          ageDivisions: ['Under 17 Years', 'Over 17 Years'],
+          genders: ['Male Team', 'Female Team'],
+          hasWeights: false,
+          defaultWeight: 'Team of 3'
         }
       ]
     },
@@ -416,7 +440,7 @@ export const TOURNAMENT_STRUCTURE = {
       subCategories: [
         {
           id: 'Round House Kick',
-          name: 'Speed Kicking - Round House Kick',
+          name: 'Speed Kicking Individual - Round House Kick',
           ageDivisions: ['Children', 'Sub Junior', 'Cadet', 'Junior', 'Over 17'],
           genders: ['Male', 'Female'],
           hasWeights: false,
@@ -424,7 +448,7 @@ export const TOURNAMENT_STRUCTURE = {
         },
         {
           id: 'Turning Kick',
-          name: 'Speed Kicking - Turning Kick',
+          name: 'Speed Kicking Individual - Turning Kick',
           ageDivisions: ['Children', 'Sub Junior', 'Cadet', 'Junior', 'Over 17'],
           genders: ['Male', 'Female'],
           hasWeights: false,
@@ -432,7 +456,7 @@ export const TOURNAMENT_STRUCTURE = {
         },
         {
           id: 'Team',
-          name: 'Speed Kicking Team (3 athletes)',
+          name: 'Speed Kicking Team (3 athletes Team)',
           ageDivisions: ['Under 17 Years', 'Over 17 Years'],
           genders: ['Male Team', 'Female Team'],
           hasWeights: false,
