@@ -192,12 +192,15 @@ function FixturesWorkspace({
 
   const [activeTab, setActiveTab] = useState('brackets');
   const [regenerateToast, setRegenerateToast] = useState(null);
-  const [isExportingAllPdf, setIsExportingAllPdf] = useState(false);
+  const [pdfExportMode, setPdfExportMode] = useState(null); // null | 'all' | 'filtered' | divId
   const [selectedDivisionId, setSelectedDivisionId] = useState('');
 
   // Filter state for Divisions tab and Brackets tab (auto-follows tournamentMode: Official=Regular, Group-4=Freshers)
   const [divFilterTier, setDivFilterTier] = useState(() => (tournamentMode === 'group4' ? 'Freshers' : 'Regular')); // 'all' | 'Regular' | 'Freshers'
   const [divFilterEvent, setDivFilterEvent] = useState('all'); // 'all' | Event Name
+  const [divFilterSubCategory, setDivFilterSubCategory] = useState('all'); // 'all' | SubCategory / Format
+  const [divFilterAge, setDivFilterAge] = useState('all'); // 'all' | Age Division
+  const [divFilterGender, setDivFilterGender] = useState('all'); // 'all' | Gender
   const prevTournamentModeRef = useRef(tournamentMode);
 
   useEffect(() => {
@@ -653,13 +656,26 @@ function FixturesWorkspace({
   const divisions = useMemo(() => {
     const baseDivs = {};
     competitors.forEach(c => {
-      const { divId, divName, event: compEvent, categoryType: compTier } = getCompetitorDivision(c);
+      const {
+        divId,
+        divName,
+        event: compEvent,
+        categoryType: compTier,
+        gender: compGender,
+        ageCategory: compAge,
+        subCategory: compSubCat,
+        weightClass: compWeight
+      } = getCompetitorDivision(c);
       if (!baseDivs[divId]) {
         baseDivs[divId] = {
           id: divId,
           name: divName,
           event: compEvent,
           categoryType: compTier,
+          gender: compGender || 'Male',
+          ageCategory: compAge || 'Senior',
+          subCategory: compSubCat || 'Individual',
+          weightClass: compWeight || '',
           count: 0,
           competitors: []
         };
@@ -686,6 +702,10 @@ function FixturesWorkspace({
           name: `${div.name} (Group ${i + 1})`,
           event: div.event,
           categoryType: div.categoryType,
+          gender: div.gender,
+          ageCategory: div.ageCategory,
+          subCategory: div.subCategory,
+          weightClass: div.weightClass,
           count: groupComps.length,
           competitors: groupComps
         };
@@ -694,14 +714,275 @@ function FixturesWorkspace({
     return groupedDivs;
   }, [competitors, tournamentMode]);
 
-  // Filtered divisions list based on active filters
-  const filteredDivisionsList = useMemo(() => {
+  const AGE_ORDER_MAP = useMemo(() => ({
+    'Children': 1,
+    'Kids (9 yrs and below)': 2,
+    'Kids': 2,
+    'Under 10': 3,
+    'Sub Junior': 4,
+    'Junior I (Age 10 to 12 yrs)': 5,
+    'Junior I': 5,
+    'Cadet': 6,
+    'Junior II (Age 13 to 15 yrs)': 7,
+    'Junior II': 7,
+    'Under 14': 8,
+    'Junior': 9,
+    'Junior III (Age 16 to 18 yrs)': 10,
+    'Junior III (Under 18 Years)': 10,
+    'Under 17': 11,
+    'Under 17 Years': 11,
+    'Over 17': 12,
+    'Over 17 Years': 12,
+    'Senior I (Age 19 and above)': 13,
+    'Senior I': 13,
+    'Senior': 14,
+    'Under 30 Yrs': 15,
+    'Senior II (Under 39 Years)': 16,
+    'Above 30 Yrs': 17,
+    'Senior III (Under 49 Years)': 18,
+    'Senior IV (Under 59 Years)': 19,
+    'Master I (Under 69 Years)': 20,
+    'Master II (Over 70 Years)': 21,
+    'Individual': 22,
+    'Dasara': 23,
+    'Para K41/K44': 24
+  }), []);
+
+  // Cascading filter options derived from active divisions
+  const tierAndEventDivs = useMemo(() => {
     return Object.values(divisions).filter(div => {
       if (divFilterTier !== 'all' && (div.categoryType || 'Regular') !== divFilterTier) return false;
       if (divFilterEvent !== 'all' && (div.event || 'Kyorugi') !== divFilterEvent) return false;
       return true;
     });
   }, [divisions, divFilterTier, divFilterEvent]);
+
+  const availableSubCategories = useMemo(() => {
+    const counts = {};
+    tierAndEventDivs.forEach(d => {
+      const key = d.subCategory || 'Individual';
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return Object.entries(counts)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, count }));
+  }, [tierAndEventDivs]);
+
+  const activeSubCategoryFilter = (divFilterSubCategory === 'all' || availableSubCategories.some(s => s.value === divFilterSubCategory))
+    ? divFilterSubCategory
+    : 'all';
+
+  const categoryScopedDivs = useMemo(() => {
+    if (activeSubCategoryFilter === 'all') return tierAndEventDivs;
+    return tierAndEventDivs.filter(d => (d.subCategory || 'Individual') === activeSubCategoryFilter);
+  }, [tierAndEventDivs, activeSubCategoryFilter]);
+
+  const availableAgeDivisions = useMemo(() => {
+    const counts = {};
+    categoryScopedDivs.forEach(d => {
+      const key = d.ageCategory || 'Senior';
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return Object.entries(counts)
+      .sort((a, b) => {
+        const oa = AGE_ORDER_MAP[a[0]] ?? 99;
+        const ob = AGE_ORDER_MAP[b[0]] ?? 99;
+        if (oa !== ob) return oa - ob;
+        return a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: 'base' });
+      })
+      .map(([value, count]) => ({ value, count }));
+  }, [categoryScopedDivs, AGE_ORDER_MAP]);
+
+  const activeAgeFilter = (divFilterAge === 'all' || availableAgeDivisions.some(a => a.value === divFilterAge))
+    ? divFilterAge
+    : 'all';
+
+  const ageScopedDivs = useMemo(() => {
+    if (activeAgeFilter === 'all') return categoryScopedDivs;
+    return categoryScopedDivs.filter(d => (d.ageCategory || 'Senior') === activeAgeFilter);
+  }, [categoryScopedDivs, activeAgeFilter]);
+
+  const availableGenders = useMemo(() => {
+    const counts = {};
+    ageScopedDivs.forEach(d => {
+      const key = d.gender || 'Male';
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    const order = ['Male', 'Female', 'Mix Pair', 'Male Team', 'Female Team', 'Senior Boys', 'Senior Girls', 'Mix Gender'];
+    return Object.entries(counts)
+      .sort((a, b) => {
+        const ia = order.indexOf(a[0]);
+        const ib = order.indexOf(b[0]);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a[0].localeCompare(b[0]);
+      })
+      .map(([value, count]) => ({ value, count }));
+  }, [ageScopedDivs]);
+
+  const activeGenderFilter = (divFilterGender === 'all' || availableGenders.some(g => g.value === divFilterGender))
+    ? divFilterGender
+    : 'all';
+
+  // Filtered & sorted divisions list based on active Tier, Event, Category, Division, and Gender filters
+  const filteredDivisionsList = useMemo(() => {
+    return ageScopedDivs
+      .filter(div => {
+        if (activeGenderFilter !== 'all' && (div.gender || 'Male') !== activeGenderFilter) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
+        if (tierCmp !== 0) return tierCmp;
+        const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
+        if (evCmp !== 0) return evCmp;
+        const subCmp = (a.subCategory || 'Individual').localeCompare(b.subCategory || 'Individual');
+        if (subCmp !== 0) return subCmp;
+        const ageA = AGE_ORDER_MAP[a.ageCategory] ?? 99;
+        const ageB = AGE_ORDER_MAP[b.ageCategory] ?? 99;
+        if (ageA !== ageB) return ageA - ageB;
+        return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
+      });
+  }, [ageScopedDivs, activeGenderFilter, AGE_ORDER_MAP]);
+
+  const hasNarrowingFilters = (
+    divFilterEvent !== 'all' ||
+    activeSubCategoryFilter !== 'all' ||
+    activeAgeFilter !== 'all' ||
+    activeGenderFilter !== 'all' ||
+    divFilterTier !== 'all'
+  );
+
+  const resetDivisionFilters = () => {
+    setDivFilterTier('all');
+    setDivFilterEvent('all');
+    setDivFilterSubCategory('all');
+    setDivFilterAge('all');
+    setDivFilterGender('all');
+  };
+
+  const renderDivisionFilterBar = () => (
+    <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginTop: '0.5rem', marginBottom: '1rem', paddingBottom: '0.85rem', borderBottom: '1px solid var(--border-color)' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+        <div className="filter-pills-container">
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Tier:</span>
+          <button
+            type="button"
+            className={`filter-pill ${divFilterTier === 'all' ? 'active' : ''}`}
+            onClick={() => setDivFilterTier('all')}
+          >
+            All ({totalDivCount})
+          </button>
+          <button
+            type="button"
+            className={`filter-pill ${divFilterTier === 'Regular' ? 'active-blue' : ''}`}
+            onClick={() => setDivFilterTier('Regular')}
+          >
+            Regular ({regularDivCount})
+          </button>
+          <button
+            type="button"
+            className={`filter-pill ${divFilterTier === 'Freshers' ? 'active-green' : ''}`}
+            onClick={() => setDivFilterTier('Freshers')}
+          >
+            Freshers ({freshersDivCount})
+          </button>
+        </div>
+
+        <div style={{ width: '1px', height: '20px', backgroundColor: 'var(--border-color)' }} />
+
+        <div className="filter-pills-container">
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Event:</span>
+          <button
+            type="button"
+            className={`filter-pill ${divFilterEvent === 'all' ? 'active' : ''}`}
+            onClick={() => setDivFilterEvent('all')}
+          >
+            All Events
+          </button>
+          {EVENT_TYPES.map(ev => {
+            const count = Object.values(divisions).filter(d => (d.event || 'Kyorugi') === ev).length;
+            if (count === 0 && divFilterEvent !== ev) return null;
+            return (
+              <button
+                key={ev}
+                type="button"
+                className={`filter-pill ${divFilterEvent === ev ? 'active' : ''}`}
+                onClick={() => setDivFilterEvent(ev)}
+              >
+                {ev} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Category:</span>
+          <select
+            className="form-control"
+            style={{ width: 'auto', minWidth: '150px', fontSize: '0.82rem', padding: '0.3rem 0.6rem' }}
+            value={activeSubCategoryFilter}
+            onChange={(e) => setDivFilterSubCategory(e.target.value)}
+          >
+            <option value="all">All Categories ({tierAndEventDivs.length})</option>
+            {availableSubCategories.map(sc => (
+              <option key={sc.value} value={sc.value}>{sc.value} ({sc.count})</option>
+            ))}
+          </select>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Division:</span>
+          <select
+            className="form-control"
+            style={{ width: 'auto', minWidth: '160px', fontSize: '0.82rem', padding: '0.3rem 0.6rem' }}
+            value={activeAgeFilter}
+            onChange={(e) => setDivFilterAge(e.target.value)}
+          >
+            <option value="all">All Divisions ({categoryScopedDivs.length})</option>
+            {availableAgeDivisions.map(ad => (
+              <option key={ad.value} value={ad.value}>{ad.value} ({ad.count})</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="filter-pills-container">
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Gender:</span>
+          <button
+            type="button"
+            className={`filter-pill ${activeGenderFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setDivFilterGender('all')}
+          >
+            All ({ageScopedDivs.length})
+          </button>
+          {availableGenders.map(g => (
+            <button
+              key={g.value}
+              type="button"
+              className={`filter-pill ${activeGenderFilter === g.value ? 'active-blue' : ''}`}
+              onClick={() => setDivFilterGender(g.value)}
+            >
+              {g.value} ({g.count})
+            </button>
+          ))}
+        </div>
+
+        {hasNarrowingFilters && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ marginLeft: 'auto', fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}
+            onClick={resetDivisionFilters}
+          >
+            Reset Filters
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
   // Counts for filter pills
   const totalDivCount = Object.keys(divisions).length;
@@ -764,17 +1045,20 @@ function FixturesWorkspace({
     alert('Brackets generated/reset for all active divisions (including single-athlete categories)!');
   };
 
-  const handleDownloadAllBracketsPdf = async () => {
-    const allDivs = Object.values(divisions).sort((a, b) => {
+  const downloadDivisionsPdf = async (targetDivs, filenameLabel, exportKey) => {
+    const sortedDivs = [...(targetDivs || [])].sort((a, b) => {
       const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
       if (tierCmp !== 0) return tierCmp;
       const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
       if (evCmp !== 0) return evCmp;
+      const ageA = AGE_ORDER_MAP[a.ageCategory] ?? 99;
+      const ageB = AGE_ORDER_MAP[b.ageCategory] ?? 99;
+      if (ageA !== ageB) return ageA - ageB;
       return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
     });
 
-    if (allDivs.length === 0 || isExportingAllPdf) return;
-    setIsExportingAllPdf(true);
+    if (sortedDivs.length === 0 || pdfExportMode) return;
+    setPdfExportMode(exportKey);
 
     try {
       const now = Date.now();
@@ -782,7 +1066,7 @@ function FixturesWorkspace({
       const updatedTimestamps = { ...(tournamentState.bracketUpdatedAt || {}) };
       let generatedMissing = false;
 
-      allDivs.forEach(div => {
+      sortedDivs.forEach(div => {
         if ((!Array.isArray(completeBrackets[div.id]) || completeBrackets[div.id].length === 0) && div.competitors.length >= 1) {
           completeBrackets[div.id] = generateBracket(div.competitors);
           updatedTimestamps[div.id] = now;
@@ -799,18 +1083,33 @@ function FixturesWorkspace({
       }
 
       await exportAllBracketsPdf({
-        divisionsList: allDivs,
+        divisionsList: sortedDivs,
         brackets: completeBrackets,
         divisionCourts,
-        filenameLabel: tournamentMode === 'group4' ? 'group4_all_brackets' : 'official_all_brackets',
+        filenameLabel,
         logoSrc: kyorixLogo
       });
     } catch (err) {
-      console.error('Failed to export all brackets PDF:', err);
-      alert('Failed to generate All Brackets PDF. Please try again.');
+      console.error('Failed to export brackets PDF:', err);
+      alert('Failed to generate Brackets PDF. Please try again.');
     } finally {
-      setIsExportingAllPdf(false);
+      setPdfExportMode(null);
     }
+  };
+
+  const handleDownloadAllBracketsPdf = () => {
+    const label = tournamentMode === 'group4' ? 'group4_all_brackets' : 'official_all_brackets';
+    return downloadDivisionsPdf(Object.values(divisions), label, 'all');
+  };
+
+  const handleDownloadFilteredBracketsPdf = () => {
+    const labelParts = ['brackets'];
+    if (divFilterTier !== 'all') labelParts.push(divFilterTier);
+    if (divFilterEvent !== 'all') labelParts.push(divFilterEvent);
+    if (activeSubCategoryFilter !== 'all') labelParts.push(activeSubCategoryFilter);
+    if (activeAgeFilter !== 'all') labelParts.push(activeAgeFilter);
+    if (activeGenderFilter !== 'all') labelParts.push(activeGenderFilter);
+    return downloadDivisionsPdf(filteredDivisionsList, labelParts.join('_'), 'filtered');
   };
 
   const handleClearAllData = () => {
@@ -1060,16 +1359,33 @@ function FixturesWorkspace({
             )}
 
             <div className="card-title" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Active Divisions ({totalDivCount})</span>
+              <span>
+                Active Divisions ({filteredDivisionsList.length}
+                {filteredDivisionsList.length !== totalDivCount ? ` of ${totalDivCount}` : ''})
+              </span>
               <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }} className="no-print">
+                {filteredDivisionsList.length > 0 && filteredDivisionsList.length < totalDivCount && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+                    onClick={handleDownloadFilteredBracketsPdf}
+                    disabled={!!pdfExportMode}
+                    title="Download all currently filtered divisions / categories / gender brackets as one multi-page PDF"
+                  >
+                    {pdfExportMode === 'filtered'
+                      ? 'Building Filtered PDF...'
+                      : `Download Filtered PDF (${filteredDivisionsList.length})`}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={handleDownloadAllBracketsPdf}
-                  disabled={totalDivCount === 0 || isExportingAllPdf}
+                  disabled={totalDivCount === 0 || !!pdfExportMode}
                   title="Download all active divisions and weight categories (including single-athlete categories) as one multi-page PDF"
                 >
-                  {isExportingAllPdf ? 'Building PDF...' : `Download All Brackets PDF (${totalDivCount})`}
+                  {pdfExportMode === 'all' ? 'Building PDF...' : `Download All Brackets PDF (${totalDivCount})`}
                 </button>
                 <button
                   type="button"
@@ -1082,60 +1398,8 @@ function FixturesWorkspace({
               </div>
             </div>
 
-            {/* Quick Filter Bar for Divisions */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', marginTop: '0.5rem', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-color)' }}>
-              <div className="filter-pills-container">
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Tier:</span>
-                <button
-                  type="button"
-                  className={`filter-pill ${divFilterTier === 'all' ? 'active' : ''}`}
-                  onClick={() => setDivFilterTier('all')}
-                >
-                  All ({totalDivCount})
-                </button>
-                <button
-                  type="button"
-                  className={`filter-pill ${divFilterTier === 'Regular' ? 'active-blue' : ''}`}
-                  onClick={() => setDivFilterTier('Regular')}
-                >
-                  Regular ({regularDivCount})
-                </button>
-                <button
-                  type="button"
-                  className={`filter-pill ${divFilterTier === 'Freshers' ? 'active-green' : ''}`}
-                  onClick={() => setDivFilterTier('Freshers')}
-                >
-                  Freshers ({freshersDivCount})
-                </button>
-              </div>
-
-              <div style={{ width: '1px', height: '20px', backgroundColor: 'var(--border-color)' }} />
-
-              <div className="filter-pills-container">
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Event:</span>
-                <button
-                  type="button"
-                  className={`filter-pill ${divFilterEvent === 'all' ? 'active' : ''}`}
-                  onClick={() => setDivFilterEvent('all')}
-                >
-                  All Events
-                </button>
-                {EVENT_TYPES.map(ev => {
-                  const count = Object.values(divisions).filter(d => (d.event || 'Kyorugi') === ev).length;
-                  if (count === 0 && divFilterEvent !== ev) return null;
-                  return (
-                    <button
-                      key={ev}
-                      type="button"
-                      className={`filter-pill ${divFilterEvent === ev ? 'active' : ''}`}
-                      onClick={() => setDivFilterEvent(ev)}
-                    >
-                      {ev} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            {/* Multi-Filter Bar for Divisions (Tier, Event, Category, Division, Gender) */}
+            {renderDivisionFilterBar()}
 
             <div className="table-container">
               <table className="custom-table">
@@ -1199,6 +1463,14 @@ function FixturesWorkspace({
                             <div style={{ display: 'inline-flex', gap: '0.5rem' }}>
                               <button
                                 className="btn btn-secondary btn-sm"
+                                onClick={() => downloadDivisionsPdf([div], div.name, div.id)}
+                                disabled={div.count < 1 || !!pdfExportMode}
+                                title={`Download ${div.name} bracket PDF`}
+                              >
+                                {pdfExportMode === div.id ? 'PDF...' : 'PDF'}
+                              </button>
+                              <button
+                                className="btn btn-secondary btn-sm"
                                 onClick={() => {
                                   const isAlreadyGenerated = !!brackets[div.id];
                                   handleGenerateBracket(div.id);
@@ -1240,62 +1512,10 @@ function FixturesWorkspace({
 
         {activeTab === 'brackets' && (
           <div className="card">
-            {/* Filter Pills for Brackets */}
-            <div className="no-print" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-color)' }}>
-              <div className="filter-pills-container">
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Tier:</span>
-                <button
-                  type="button"
-                  className={`filter-pill ${divFilterTier === 'all' ? 'active' : ''}`}
-                  onClick={() => setDivFilterTier('all')}
-                >
-                  All ({totalDivCount})
-                </button>
-                <button
-                  type="button"
-                  className={`filter-pill ${divFilterTier === 'Regular' ? 'active-blue' : ''}`}
-                  onClick={() => setDivFilterTier('Regular')}
-                >
-                  Regular ({regularDivCount})
-                </button>
-                <button
-                  type="button"
-                  className={`filter-pill ${divFilterTier === 'Freshers' ? 'active-green' : ''}`}
-                  onClick={() => setDivFilterTier('Freshers')}
-                >
-                  Freshers ({freshersDivCount})
-                </button>
-              </div>
+            {/* Multi-Filter Pills & Dropdowns for Brackets */}
+            {renderDivisionFilterBar()}
 
-              <div style={{ width: '1px', height: '20px', backgroundColor: 'var(--border-color)' }} />
-
-              <div className="filter-pills-container">
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Event:</span>
-                <button
-                  type="button"
-                  className={`filter-pill ${divFilterEvent === 'all' ? 'active' : ''}`}
-                  onClick={() => setDivFilterEvent('all')}
-                >
-                  All Events
-                </button>
-                {EVENT_TYPES.map(ev => {
-                  const count = Object.values(divisions).filter(d => (d.event || 'Kyorugi') === ev).length;
-                  if (count === 0 && divFilterEvent !== ev) return null;
-                  return (
-                    <button
-                      key={ev}
-                      type="button"
-                      className={`filter-pill ${divFilterEvent === ev ? 'active' : ''}`}
-                      onClick={() => setDivFilterEvent(ev)}
-                    >
-                      {ev} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="card-title no-print" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '1rem' }}>
+            <div className="card-title no-print" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 {selectedDivisionId && divisions[selectedDivisionId] && (
                   <span className={`badge ${divisions[selectedDivisionId].categoryType === 'Freshers' ? 'badge-green' : 'badge-blue'}`}>
@@ -1309,7 +1529,7 @@ function FixturesWorkspace({
                 value={selectedDivisionId}
                 onChange={(e) => setSelectedDivisionId(e.target.value)}
                 className="form-control"
-                style={{ width: 'auto', minWidth: '280px' }}
+                style={{ width: 'auto', minWidth: '260px' }}
               >
                 <option value="" disabled>Select a division</option>
                 {freshersDivisions.length > 0 && (
@@ -1342,16 +1562,31 @@ function FixturesWorkspace({
                 </button>
               )}
 
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ marginLeft: 'auto' }}
-                onClick={handleDownloadAllBracketsPdf}
-                disabled={totalDivCount === 0 || isExportingAllPdf}
-                title="Download all divisions & single-athlete categories in one PDF"
-              >
-                {isExportingAllPdf ? 'Building PDF...' : `Download All PDF (${totalDivCount})`}
-              </button>
+              <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {filteredDivisionsList.length > 0 && filteredDivisionsList.length < totalDivCount && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+                    onClick={handleDownloadFilteredBracketsPdf}
+                    disabled={!!pdfExportMode}
+                    title="Download all currently filtered divisions / categories / gender brackets in one PDF"
+                  >
+                    {pdfExportMode === 'filtered'
+                      ? 'Building Filtered PDF...'
+                      : `Download Filtered PDF (${filteredDivisionsList.length})`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleDownloadAllBracketsPdf}
+                  disabled={totalDivCount === 0 || !!pdfExportMode}
+                  title="Download all divisions & single-athlete categories in one PDF"
+                >
+                  {pdfExportMode === 'all' ? 'Building PDF...' : `Download All PDF (${totalDivCount})`}
+                </button>
+              </div>
             </div>
 
             {selectedDivisionId && brackets[selectedDivisionId] ? (

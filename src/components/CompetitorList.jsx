@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { COUNTRY_LIST } from '../utils/countries';
-import { 
-  WEIGHT_CATEGORIES, 
-  EVENT_TYPES, 
-  CATEGORY_TIERS, 
-  TOURNAMENT_STRUCTURE 
+import {
+  WEIGHT_CATEGORIES,
+  EVENT_TYPES,
+  CATEGORY_TIERS,
+  TOURNAMENT_STRUCTURE,
+  normalizeGenderLabel,
+  normalizeAgeDivisionLabel
 } from '../data/tournamentCategories';
 import { exportCompetitorsCsv } from '../utils/downloadUtils';
 
@@ -38,14 +40,14 @@ function resolveValidSelection(targetEvent, targetTier, curSubCat, curGender, cu
   };
 }
 
-function CompetitorList({ 
-  competitors, 
-  setCompetitors, 
-  onClearAll, 
-  tournamentMode = 'official', 
-  setTournamentMode, 
-  totalCourts = 4, 
-  setTotalCourts 
+function CompetitorList({
+  competitors,
+  setCompetitors,
+  onClearAll,
+  tournamentMode = 'official',
+  setTournamentMode,
+  totalCourts = 4,
+  setTotalCourts
 }) {
   const initialModeTier = tournamentMode === 'group4' ? 'Freshers' : 'Regular';
   // Form State
@@ -339,7 +341,7 @@ function CompetitorList({
   };
 
   // Filtered country list based on search query
-  const filteredCountriesForSelect = COUNTRY_LIST.filter(c => 
+  const filteredCountriesForSelect = COUNTRY_LIST.filter(c =>
     c.noc !== 'KM' && c.noc !== 'EE' && (
       c.name.toLowerCase().includes(countrySearchQuery.toLowerCase()) ||
       c.noc.toLowerCase().includes(countrySearchQuery.toLowerCase())
@@ -352,17 +354,68 @@ function CompetitorList({
   // Competitor list filters (no emojis)
   const [filterTier, setFilterTier] = useState(initialModeTier); // 'all' | 'Regular' | 'Freshers'
   const [filterEvent, setFilterEvent] = useState('all'); // 'all' | event name
+  const [filterSubCategory, setFilterSubCategory] = useState('all'); // 'all' | subCategory
+  const [filterAgeCategory, setFilterAgeCategory] = useState('all'); // 'all' | age division
+  const [filterGender, setFilterGender] = useState('all'); // 'all' | gender
   const [searchQuery, setSearchQuery] = useState('');
 
   const regularCount = competitors.filter(c => (c.categoryType || 'Regular') === 'Regular').length;
   const freshersCount = competitors.filter(c => c.categoryType === 'Freshers').length;
 
-  const filteredCompetitors = competitors.filter(c => {
+  const tierEventCompetitors = competitors.filter(c => {
     const cTier = c.categoryType || 'Regular';
     const cEvent = c.event || 'Kyorugi';
-
     if (filterTier !== 'all' && cTier !== filterTier) return false;
     if (filterEvent !== 'all' && cEvent !== filterEvent) return false;
+    return true;
+  });
+
+  const subCatCounts = {};
+  tierEventCompetitors.forEach(c => {
+    const sc = c.subCategory || 'Individual';
+    subCatCounts[sc] = (subCatCounts[sc] || 0) + 1;
+  });
+  const availableCompSubCats = Object.entries(subCatCounts).sort((a, b) => a[0].localeCompare(b[0]));
+  const activeCompSubCat = (filterSubCategory === 'all' || subCatCounts[filterSubCategory]) ? filterSubCategory : 'all';
+
+  const catScopedCompetitors = activeCompSubCat === 'all'
+    ? tierEventCompetitors
+    : tierEventCompetitors.filter(c => (c.subCategory || 'Individual') === activeCompSubCat);
+
+  const ageCatCounts = {};
+  catScopedCompetitors.forEach(c => {
+    const ac = normalizeAgeDivisionLabel(c.ageCategory || 'Senior');
+    ageCatCounts[ac] = (ageCatCounts[ac] || 0) + 1;
+  });
+  const availableCompAgeCats = Object.entries(ageCatCounts).sort((a, b) => a[0].localeCompare(b[0]));
+  const activeCompAgeCat = (filterAgeCategory === 'all' || ageCatCounts[filterAgeCategory]) ? filterAgeCategory : 'all';
+
+  const ageScopedCompetitors = activeCompAgeCat === 'all'
+    ? catScopedCompetitors
+    : catScopedCompetitors.filter(c => normalizeAgeDivisionLabel(c.ageCategory || 'Senior') === activeCompAgeCat);
+
+  const genderCounts = {};
+  ageScopedCompetitors.forEach(c => {
+    const g = normalizeGenderLabel(c.gender);
+    genderCounts[g] = (genderCounts[g] || 0) + 1;
+  });
+  const genderOrder = ['Male', 'Female', 'Mix Pair', 'Male Team', 'Female Team', 'Senior Boys', 'Senior Girls', 'Mix Gender'];
+  const availableCompGenders = Object.entries(genderCounts).sort((a, b) => {
+    const ia = genderOrder.indexOf(a[0]);
+    const ib = genderOrder.indexOf(b[0]);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a[0].localeCompare(b[0]);
+  });
+  const activeCompGender = (filterGender === 'all' || genderCounts[filterGender]) ? filterGender : 'all';
+
+  const filteredCompetitors = ageScopedCompetitors.filter(c => {
+    const cTier = c.categoryType || 'Regular';
+    const cEvent = c.event || 'Kyorugi';
+    const cGender = normalizeGenderLabel(c.gender);
+
+    if (activeCompGender !== 'all' && cGender !== activeCompGender) return false;
 
     const q = searchQuery.toLowerCase();
     if (!q) return true;
@@ -372,10 +425,18 @@ function CompetitorList({
       (c.club || '').toLowerCase().includes(q) ||
       (c.weightClass || '').toLowerCase().includes(q) ||
       (c.ageCategory || '').toLowerCase().includes(q) ||
+      cGender.toLowerCase().includes(q) ||
       cTier.toLowerCase().includes(q) ||
       cEvent.toLowerCase().includes(q)
     );
   });
+
+  const exportCsvLabelParts = ['competitors'];
+  if (filterTier !== 'all') exportCsvLabelParts.push(filterTier);
+  if (filterEvent !== 'all') exportCsvLabelParts.push(filterEvent);
+  if (activeCompSubCat !== 'all') exportCsvLabelParts.push(activeCompSubCat);
+  if (activeCompAgeCat !== 'all') exportCsvLabelParts.push(activeCompAgeCat);
+  if (activeCompGender !== 'all') exportCsvLabelParts.push(activeCompGender);
 
   return (
     <div className="dashboard-grid">
@@ -429,7 +490,7 @@ function CompetitorList({
           <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.5rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
             Total Courts Available
           </div>
-          <select 
+          <select
             className="form-control"
             value={totalCourts}
             onChange={e => setTotalCourts && setTotalCourts(Number(e.target.value))}
@@ -449,12 +510,12 @@ function CompetitorList({
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <div className="form-group">
               <label className="form-label">Full Name</label>
-              <input 
-                type="text" 
-                className="form-control" 
-                value={name} 
-                onChange={e => setName(e.target.value)} 
-                placeholder="Participant Name" 
+              <input
+                type="text"
+                className="form-control"
+                value={name}
+                onChange={e => setName(e.target.value)}
+                placeholder="Participant Name"
                 required
               />
             </div>
@@ -462,27 +523,27 @@ function CompetitorList({
             <div className="form-row">
               <div className="form-group">
                 <label className="form-label">Club / Affiliation</label>
-                <input 
-                  type="text" 
-                  className="form-control" 
-                  value={club} 
-                  onChange={e => setClub(e.target.value)} 
-                  placeholder="Academy Name" 
+                <input
+                  type="text"
+                  className="form-control"
+                  value={club}
+                  onChange={e => setClub(e.target.value)}
+                  placeholder="Academy Name"
                 />
               </div>
               <div className="form-group" ref={dropdownRef} style={{ position: 'relative' }}>
                 <label className="form-label">Country</label>
-                
-                <div 
-                  className="form-control" 
+
+                <div
+                  className="form-control"
                   onClick={() => {
                     setIsDropdownOpen(!isDropdownOpen);
                     setCountrySearchQuery('');
                   }}
-                  style={{ 
-                    cursor: 'pointer', 
-                    display: 'flex', 
-                    alignItems: 'center', 
+                  style={{
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
                     justifyContent: 'space-between',
                     backgroundColor: 'white',
                     userSelect: 'none'
@@ -510,7 +571,7 @@ function CompetitorList({
                     overflow: 'hidden'
                   }}>
                     <div style={{ padding: '6px', borderBottom: '1px solid var(--border-color)', backgroundColor: '#f8fafc' }}>
-                      <input 
+                      <input
                         type="text"
                         className="form-control"
                         value={countrySearchQuery}
@@ -523,14 +584,14 @@ function CompetitorList({
 
                     <div style={{ overflowY: 'auto', flex: 1 }}>
                       {('no flag'.includes(countrySearchQuery.toLowerCase()) || 'none'.includes(countrySearchQuery.toLowerCase())) && (
-                        <div 
+                        <div
                           onClick={() => {
                             setCountry('none');
                             setIsDropdownOpen(false);
                           }}
-                          style={{ 
-                            padding: '0.45rem 0.75rem', 
-                            fontSize: '0.85rem', 
+                          style={{
+                            padding: '0.45rem 0.75rem',
+                            fontSize: '0.85rem',
                             cursor: 'pointer',
                             backgroundColor: country === 'none' ? 'var(--blue-comp-light)' : 'transparent',
                             color: country === 'none' ? 'var(--blue-comp)' : 'inherit',
@@ -541,22 +602,22 @@ function CompetitorList({
                           No Flag
                         </div>
                       )}
-                      
+
                       {filteredCountriesForSelect.length === 0 ? (
                         <div style={{ padding: '0.5rem 0.75rem', fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center' }}>
                           No countries found
                         </div>
                       ) : (
                         filteredCountriesForSelect.map(c => (
-                          <div 
+                          <div
                             key={c.noc}
                             onClick={() => {
                               setCountry(c.noc);
                               setIsDropdownOpen(false);
                             }}
-                            style={{ 
-                              padding: '0.45rem 0.75rem', 
-                              fontSize: '0.85rem', 
+                            style={{
+                              padding: '0.45rem 0.75rem',
+                              fontSize: '0.85rem',
                               cursor: 'pointer',
                               backgroundColor: country === c.noc ? 'var(--blue-comp-light)' : 'transparent',
                               color: country === c.noc ? 'var(--blue-comp)' : 'inherit',
@@ -577,9 +638,9 @@ function CompetitorList({
             {/* Event & Category Tier (Official = Regular, Group-4 = Freshers) */}
             <div className="form-group">
               <label className="form-label">Competition Event</label>
-              <select 
-                className="form-control" 
-                value={event} 
+              <select
+                className="form-control"
+                value={event}
                 onChange={e => handleEventChange(e.target.value)}
               >
                 {EVENT_TYPES.map(ev => (
@@ -638,9 +699,9 @@ function CompetitorList({
             {/* Always-visible Category / Format Selector */}
             <div className="form-group">
               <label className="form-label">Competition Category / Format</label>
-              <select 
-                className="form-control" 
-                value={subCategory} 
+              <select
+                className="form-control"
+                value={subCategory}
                 onChange={e => handleSubCategoryChange(e.target.value)}
               >
                 {currentSubCats.map(sc => (
@@ -652,9 +713,9 @@ function CompetitorList({
             <div className="form-row">
               <div className="form-group">
                 <label className="form-label">Gender</label>
-                <select 
-                  className="form-control" 
-                  value={gender} 
+                <select
+                  className="form-control"
+                  value={gender}
                   onChange={e => handleGenderChange(e.target.value)}
                 >
                   {(activeSubCat.genders || ['Male', 'Female']).map(g => (
@@ -665,9 +726,9 @@ function CompetitorList({
 
               <div className="form-group">
                 <label className="form-label">Division</label>
-                <select 
-                  className="form-control" 
-                  value={ageCategory} 
+                <select
+                  className="form-control"
+                  value={ageCategory}
                   onChange={e => handleAgeCategoryChange(e.target.value)}
                 >
                   {(activeSubCat.ageDivisions || ['Senior']).map(ac => (
@@ -681,9 +742,9 @@ function CompetitorList({
             {activeSubCat.hasWeights ? (
               <div className="form-group">
                 <label className="form-label">Weight Category</label>
-                <select 
-                  className="form-control" 
-                  value={weightClass} 
+                <select
+                  className="form-control"
+                  value={weightClass}
                   onChange={e => setWeightClass(e.target.value)}
                 >
                   {(WEIGHT_CATEGORIES[ageCategory]?.[gender] || WEIGHT_CATEGORIES['Senior']?.[gender] || []).map(wc => (
@@ -694,11 +755,11 @@ function CompetitorList({
             ) : (
               <div className="form-group">
                 <label className="form-label">Event Category / Class</label>
-                <input 
-                  type="text" 
-                  className="form-control" 
-                  value={activeSubCat.name || activeSubCat.defaultWeight || 'Standard'} 
-                  disabled 
+                <input
+                  type="text"
+                  className="form-control"
+                  value={activeSubCat.name || activeSubCat.defaultWeight || 'Standard'}
+                  disabled
                   style={{ backgroundColor: '#f8fafc', color: 'var(--text-muted)' }}
                 />
               </div>
@@ -710,13 +771,13 @@ function CompetitorList({
           </form>
 
           <div style={{ marginTop: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            <button 
-              className="btn btn-secondary" 
+            <button
+              className="btn btn-secondary"
               onClick={() => setShowBulkImport(!showBulkImport)}
             >
               {showBulkImport ? 'Hide Bulk Import' : 'Bulk Import (CSV/Paste)'}
             </button>
-            
+
             <button className="btn btn-danger btn-sm" onClick={onClearAll}>
               Clear All Competitors
             </button>
@@ -729,14 +790,14 @@ function CompetitorList({
         {showBulkImport && (
           <div style={{ marginBottom: '1.5rem', backgroundColor: 'var(--bg-primary)', padding: '1.25rem', borderRadius: '10px', border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-sm)' }}>
             <h4 style={{ marginBottom: '0.75rem', fontSize: '1.1rem', fontWeight: 700 }}>Bulk Competitor Import</h4>
-            
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label" style={{ fontSize: '0.75rem' }}>Event</label>
-                <select 
-                  className="form-control" 
-                  style={{ fontSize: '0.85rem' }} 
-                  value={bulkEvent} 
+                <select
+                  className="form-control"
+                  style={{ fontSize: '0.85rem' }}
+                  value={bulkEvent}
                   onChange={e => handleBulkEventChange(e.target.value)}
                 >
                   {EVENT_TYPES.map(ev => (
@@ -747,10 +808,10 @@ function CompetitorList({
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label" style={{ fontSize: '0.75rem' }}>Category Tier</label>
-                <select 
-                  className="form-control" 
-                  style={{ fontSize: '0.85rem' }} 
-                  value={bulkCategoryType} 
+                <select
+                  className="form-control"
+                  style={{ fontSize: '0.85rem' }}
+                  value={bulkCategoryType}
                   onChange={e => handleBulkCategoryTypeChange(e.target.value)}
                 >
                   {CATEGORY_TIERS.map(tier => (
@@ -761,10 +822,10 @@ function CompetitorList({
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label" style={{ fontSize: '0.75rem' }}>Category / Format</label>
-                <select 
-                  className="form-control" 
-                  style={{ fontSize: '0.85rem' }} 
-                  value={bulkSubCategory} 
+                <select
+                  className="form-control"
+                  style={{ fontSize: '0.85rem' }}
+                  value={bulkSubCategory}
                   onChange={e => handleBulkSubCategoryChange(e.target.value)}
                 >
                   {bulkSubCats.map(sc => (
@@ -775,10 +836,10 @@ function CompetitorList({
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label" style={{ fontSize: '0.75rem' }}>Gender</label>
-                <select 
-                  className="form-control" 
-                  style={{ fontSize: '0.85rem' }} 
-                  value={bulkGender} 
+                <select
+                  className="form-control"
+                  style={{ fontSize: '0.85rem' }}
+                  value={bulkGender}
                   onChange={e => {
                     const g = e.target.value;
                     setBulkGender(g);
@@ -796,10 +857,10 @@ function CompetitorList({
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label" style={{ fontSize: '0.75rem' }}>Division</label>
-                <select 
-                  className="form-control" 
-                  style={{ fontSize: '0.85rem' }} 
-                  value={bulkAgeCategory} 
+                <select
+                  className="form-control"
+                  style={{ fontSize: '0.85rem' }}
+                  value={bulkAgeCategory}
                   onChange={e => {
                     const a = e.target.value;
                     setBulkAgeCategory(a);
@@ -818,10 +879,10 @@ function CompetitorList({
               {bulkActiveSub.hasWeights && (
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label" style={{ fontSize: '0.75rem' }}>Weight Category</label>
-                  <select 
-                    className="form-control" 
-                    style={{ fontSize: '0.85rem' }} 
-                    value={bulkWeightClass} 
+                  <select
+                    className="form-control"
+                    style={{ fontSize: '0.85rem' }}
+                    value={bulkWeightClass}
                     onChange={e => setBulkWeightClass(e.target.value)}
                   >
                     {(WEIGHT_CATEGORIES[bulkAgeCategory]?.[bulkGender] || WEIGHT_CATEGORIES['Senior']?.[bulkGender] || []).map(wc => (
@@ -855,10 +916,10 @@ function CompetitorList({
           <div>
             <span>Registered Competitors ({competitors.length})</span>
           </div>
-          
+
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-            <input 
-              type="text" 
+            <input
+              type="text"
               className="form-control"
               style={{ minWidth: '160px', flex: 1, maxWidth: '250px', fontSize: '0.85rem' }}
               value={searchQuery}
@@ -870,7 +931,7 @@ function CompetitorList({
               className="btn btn-secondary btn-sm"
               onClick={() => exportCompetitorsCsv(
                 filteredCompetitors,
-                filterEvent !== 'all' ? `competitors_${filterEvent}` : 'competitors'
+                exportCsvLabelParts.join('_')
               )}
               disabled={filteredCompetitors.length === 0}
               title="Download visible competitor list as CSV (Excel compatible)"
@@ -880,58 +941,113 @@ function CompetitorList({
           </div>
         </div>
 
-        {/* Quick Filter Bar: Regular vs Freshers, Event Filter (No Emojis) */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-color)' }}>
-          <div className="filter-pills-container">
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Tier:</span>
-            <button 
-              type="button" 
-              className={`filter-pill ${filterTier === 'all' ? 'active' : ''}`}
-              onClick={() => setFilterTier('all')}
-            >
-              All ({competitors.length})
-            </button>
-            <button 
-              type="button" 
-              className={`filter-pill ${filterTier === 'Regular' ? 'active-blue' : ''}`}
-              onClick={() => setFilterTier('Regular')}
-            >
-              Regular ({regularCount})
-            </button>
-            <button 
-              type="button" 
-              className={`filter-pill ${filterTier === 'Freshers' ? 'active-green' : ''}`}
-              onClick={() => setFilterTier('Freshers')}
-            >
-              Freshers ({freshersCount})
-            </button>
+        {/* Quick Filter Bar: Tier, Event, Category, Division, Gender (No Emojis) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginBottom: '1rem', paddingBottom: '0.85rem', borderBottom: '1px solid var(--border-color)' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+            <div className="filter-pills-container">
+              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Tier:</span>
+              <button
+                type="button"
+                className={`filter-pill ${filterTier === 'all' ? 'active' : ''}`}
+                onClick={() => setFilterTier('all')}
+              >
+                All ({competitors.length})
+              </button>
+              <button
+                type="button"
+                className={`filter-pill ${filterTier === 'Regular' ? 'active-blue' : ''}`}
+                onClick={() => setFilterTier('Regular')}
+              >
+                Regular ({regularCount})
+              </button>
+              <button
+                type="button"
+                className={`filter-pill ${filterTier === 'Freshers' ? 'active-green' : ''}`}
+                onClick={() => setFilterTier('Freshers')}
+              >
+                Freshers ({freshersCount})
+              </button>
+            </div>
+
+            <div style={{ width: '1px', height: '20px', backgroundColor: 'var(--border-color)' }} />
+
+            <div className="filter-pills-container">
+              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Event:</span>
+              <button
+                type="button"
+                className={`filter-pill ${filterEvent === 'all' ? 'active' : ''}`}
+                onClick={() => setFilterEvent('all')}
+              >
+                All Events
+              </button>
+              {EVENT_TYPES.map(ev => {
+                const count = competitors.filter(c => (c.event || 'Kyorugi') === ev).length;
+                if (count === 0 && filterEvent !== ev) return null;
+                return (
+                  <button
+                    key={ev}
+                    type="button"
+                    className={`filter-pill ${filterEvent === ev ? 'active' : ''}`}
+                    onClick={() => setFilterEvent(ev)}
+                  >
+                    {ev} ({count})
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div style={{ width: '1px', height: '20px', backgroundColor: 'var(--border-color)' }} />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Category:</span>
+              <select
+                className="form-control"
+                style={{ width: 'auto', minWidth: '145px', fontSize: '0.82rem', padding: '0.28rem 0.55rem' }}
+                value={activeCompSubCat}
+                onChange={e => setFilterSubCategory(e.target.value)}
+              >
+                <option value="all">All Categories ({tierEventCompetitors.length})</option>
+                {availableCompSubCats.map(([sc, cnt]) => (
+                  <option key={sc} value={sc}>{sc} ({cnt})</option>
+                ))}
+              </select>
+            </div>
 
-          <div className="filter-pills-container">
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Event:</span>
-            <button 
-              type="button" 
-              className={`filter-pill ${filterEvent === 'all' ? 'active' : ''}`}
-              onClick={() => setFilterEvent('all')}
-            >
-              All Events
-            </button>
-            {EVENT_TYPES.map(ev => {
-              const count = competitors.filter(c => (c.event || 'Kyorugi') === ev).length;
-              if (count === 0 && filterEvent !== ev) return null;
-              return (
-                <button 
-                  key={ev}
-                  type="button" 
-                  className={`filter-pill ${filterEvent === ev ? 'active' : ''}`}
-                  onClick={() => setFilterEvent(ev)}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Division:</span>
+              <select
+                className="form-control"
+                style={{ width: 'auto', minWidth: '145px', fontSize: '0.82rem', padding: '0.28rem 0.55rem' }}
+                value={activeCompAgeCat}
+                onChange={e => setFilterAgeCategory(e.target.value)}
+              >
+                <option value="all">All Divisions ({catScopedCompetitors.length})</option>
+                {availableCompAgeCats.map(([ac, cnt]) => (
+                  <option key={ac} value={ac}>{ac} ({cnt})</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="filter-pills-container">
+              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Gender:</span>
+              <button
+                type="button"
+                className={`filter-pill ${activeCompGender === 'all' ? 'active' : ''}`}
+                onClick={() => setFilterGender('all')}
+              >
+                All ({ageScopedCompetitors.length})
+              </button>
+              {availableCompGenders.map(([g, cnt]) => (
+                <button
+                  key={g}
+                  type="button"
+                  className={`filter-pill ${activeCompGender === g ? 'active-blue' : ''}`}
+                  onClick={() => setFilterGender(g)}
                 >
-                  {ev} ({count})
+                  {g} ({cnt})
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
         </div>
 
@@ -981,7 +1097,7 @@ function CompetitorList({
                         </div>
                       </td>
                       <td style={{ textAlign: 'right' }}>
-                        <button 
+                        <button
                           className="btn btn-danger btn-sm"
                           onClick={() => handleDelete(comp.id)}
                         >

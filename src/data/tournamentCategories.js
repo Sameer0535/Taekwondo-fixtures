@@ -631,28 +631,55 @@ export const TOURNAMENT_STRUCTURE = {
   }
 };
 
+export function normalizeGenderLabel(rawGender) {
+  const g = String(rawGender || '').trim();
+  if (!g) return 'Male';
+  const low = g.toLowerCase();
+  if (low === 'm' || low === 'male') return 'Male';
+  if (low === 'f' || low === 'female') return 'Female';
+  return g;
+}
+
+export function normalizeAgeDivisionLabel(rawAge) {
+  const a = String(rawAge || '').trim();
+  if (!a) return 'Senior';
+  if (/^sub[-\s]?junior$/i.test(a)) return 'Sub Junior';
+  return a;
+}
+
 /**
  * Derives a division ID and clean human-readable Name for any competitor,
  * strictly keeping Regular and Freshers separate, with zero emojis.
  */
 export function getCompetitorDivision(c) {
+  const gender = normalizeGenderLabel(c.gender);
+  const subCat = c.subCategory || 'Individual';
+
   // 1. Maintain 100% backward compatibility for Regular Dasara seed brackets while keeping Freshers separate
   if (c.ageCategory === 'Dasara' || c.event === 'Dasara') {
     const wc = c.weightClass || 'Under 56kg';
     const tier = c.categoryType === 'Freshers' ? 'Freshers' : 'Regular';
     if (tier === 'Freshers') {
       return {
-        divId: `Dasara_Freshers_${c.gender}_${wc}`.replace(/[\s/-]+/g, '_'),
-        divName: `Dasara (Freshers) ${c.gender} ${wc}`,
+        divId: `Dasara_Freshers_${gender}_${wc}`.replace(/[\s/-]+/g, '_'),
+        divName: `Dasara (Freshers) ${gender} ${wc}`,
         event: 'Dasara',
-        categoryType: 'Freshers'
+        categoryType: 'Freshers',
+        gender,
+        ageCategory: 'Dasara',
+        subCategory: subCat,
+        weightClass: wc
       };
     }
     return {
-      divId: `${c.gender}_Dasara_${wc}`.replace(/\s+/g, '_'),
-      divName: `${c.gender} Dasara ${wc}`,
+      divId: `${gender}_Dasara_${wc}`.replace(/\s+/g, '_'),
+      divName: `${gender} Dasara ${wc}`,
       event: 'Dasara',
-      categoryType: 'Regular'
+      categoryType: 'Regular',
+      gender,
+      ageCategory: 'Dasara',
+      subCategory: subCat,
+      weightClass: wc
     };
   }
 
@@ -662,25 +689,31 @@ export function getCompetitorDivision(c) {
     const tier = c.categoryType === 'Freshers' ? 'Freshers' : 'Regular';
     if (tier === 'Freshers') {
       return {
-        divId: `Para_K41_K44_Freshers_${c.gender}_${wc}`.replace(/[\s/-]+/g, '_'),
-        divName: `Para K41/K44 (Freshers) ${c.gender} ${wc}`,
+        divId: `Para_K41_K44_Freshers_${gender}_${wc}`.replace(/[\s/-]+/g, '_'),
+        divName: `Para K41/K44 (Freshers) ${gender} ${wc}`,
         event: 'Para K41/K44',
-        categoryType: 'Freshers'
+        categoryType: 'Freshers',
+        gender,
+        ageCategory: 'Para K41/K44',
+        subCategory: subCat,
+        weightClass: wc
       };
     }
     return {
-      divId: `Para_K41_K44_${c.gender}_${wc}`.replace(/[\s/-]+/g, '_'),
-      divName: `Para K41/K44 ${c.gender} ${wc}`,
+      divId: `Para_K41_K44_${gender}_${wc}`.replace(/[\s/-]+/g, '_'),
+      divName: `Para K41/K44 ${gender} ${wc}`,
       event: 'Para K41/K44',
-      categoryType: 'Regular'
+      categoryType: 'Regular',
+      gender,
+      ageCategory: 'Para K41/K44',
+      subCategory: subCat,
+      weightClass: wc
     };
   }
 
   const event = c.event || 'Kyorugi';
   const categoryType = c.categoryType || 'Regular';
-  const gender = c.gender || 'Male';
-  const ageCat = c.ageCategory || 'Senior';
-  const subCat = c.subCategory || '';
+  const ageCat = normalizeAgeDivisionLabel(c.ageCategory || 'Senior');
   const wc = c.weightClass || '';
 
   // Clean identifier safe for IDs and URLs
@@ -710,7 +743,11 @@ export function getCompetitorDivision(c) {
     divId,
     divName,
     event,
-    categoryType
+    categoryType,
+    gender,
+    ageCategory: ageCat,
+    subCategory: subCat,
+    weightClass: wc
   };
 }
 
