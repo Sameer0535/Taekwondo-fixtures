@@ -32,6 +32,7 @@ function BracketView({
   competitorsCount,
   setBrackets,
   onRegenerate,
+  onOpenAddPlayers,
   hideHeaderTitle = false
 }) {
   const [selectedMatch, setSelectedMatch] = useState(null);
@@ -386,6 +387,17 @@ function BracketView({
               <button className="btn btn-secondary btn-sm" onClick={() => handleJumpTo('poolB')} title="View Pool B">Pool B</button>
               <button className="btn btn-secondary btn-sm" onClick={() => handleJumpTo('finals')} title="View Finals">Finals</button>
             </div>
+          )}
+          {onOpenAddPlayers && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
+              onClick={onOpenAddPlayers}
+              title="Add player(s) directly to this division and update bracket"
+            >
+              + Add Player
+            </button>
           )}
           {onRegenerate && (
             <button className="btn btn-secondary btn-sm" onClick={onRegenerate} title="Re-shuffle bracket and separate same-academy players">

@@ -593,6 +593,93 @@ export function mergeDivisionRounds(aRounds, bRounds, aTs = 0, bTs = 0) {
   return base;
 }
 
+/**
+ * Returns true if any match (other than an unopposed single-athlete auto-BYE)
+ * has already been scored/completed.
+ */
+export function hasRealCompletedMatches(rounds) {
+  if (!Array.isArray(rounds)) return false;
+  return rounds.some(round =>
+    Array.isArray(round) && round.some(m => m && m.status === 'completed' && !m.isSingleCompetitor)
+  );
+}
+
+/**
+ * Inserts one or more new competitors into an active bracket division:
+ * - If no matches have been scored yet (or it was a 1-athlete auto-BYE),
+ *   regenerates the bracket with optimal academy separation.
+ * - If matches are already scored, places new players into open Round 1 BYE slots
+ *   whose downstream match hasn't been scored yet, preserving existing scores.
+ * - Otherwise returns { mode: 'needs_regenerate' } so the caller can confirm a full redraw.
+ */
+export function insertCompetitorsIntoBracket(existingRounds, existingComps, addedComps, forceRegenerate = false) {
+  const safeExisting = Array.isArray(existingComps) ? existingComps : [];
+  const safeAdded = Array.isArray(addedComps) ? addedComps : [];
+  const combined = [...safeExisting, ...safeAdded];
+
+  if (safeAdded.length === 0) {
+    return { rounds: existingRounds || [], mode: 'noop' };
+  }
+
+  if (
+    forceRegenerate ||
+    !Array.isArray(existingRounds) ||
+    existingRounds.length === 0 ||
+    !hasRealCompletedMatches(existingRounds)
+  ) {
+    return { rounds: generateBracket(combined), mode: 'regenerated' };
+  }
+
+  const cloned = JSON.parse(JSON.stringify(existingRounds));
+  const round0 = cloned[0] || [];
+  const round1 = cloned[1] || [];
+
+  // Collect open Round 1 BYE slots whose parent match is not yet completed
+  const openSlots = [];
+  for (let mIdx = 0; mIdx < round0.length; mIdx++) {
+    const match = round0[mIdx];
+    const nextMatch = round1[Math.floor(mIdx / 2)];
+    if (!match || match.status === 'completed') continue;
+    if (nextMatch && nextMatch.status === 'completed') continue;
+
+    if (!match.p1) {
+      openSlots.push({ mIdx, key: 'p1', partnerClub: match.p2?.club || '' });
+    }
+    if (!match.p2) {
+      openSlots.push({ mIdx, key: 'p2', partnerClub: match.p1?.club || '' });
+    }
+  }
+
+  if (openSlots.length < safeAdded.length) {
+    return { rounds: null, mode: 'needs_regenerate' };
+  }
+
+  const remainingSlots = [...openSlots];
+  for (const player of safeAdded) {
+    const pClub = (player.club || 'Independent').trim().toLowerCase();
+    // Prefer a slot whose Round 1 opponent is empty or from a different academy
+    let chosenIdx = remainingSlots.findIndex(slot => {
+      const otherKey = slot.key === 'p1' ? 'p2' : 'p1';
+      const partner = round0[slot.mIdx]?.[otherKey];
+      if (!partner) return true;
+      const otherClub = (partner.club || 'Independent').trim().toLowerCase();
+      return pClub === 'independent' || otherClub === 'independent' || otherClub !== pClub;
+    });
+    if (chosenIdx === -1) chosenIdx = 0;
+
+    const picked = remainingSlots.splice(chosenIdx, 1)[0];
+    round0[picked.mIdx][picked.key] = player;
+  }
+
+  rebuildBracketState(cloned);
+  assignActiveMatchNumbers(cloned);
+  if (cloned[0]?.[0]) {
+    cloned[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  return { rounds: cloned, mode: 'slotted' };
+}
+
 
 
 

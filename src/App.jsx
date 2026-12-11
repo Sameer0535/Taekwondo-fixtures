@@ -3,9 +3,10 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import CompetitorList from './components/CompetitorList';
 import BracketView from './components/BracketView';
 import ResultsView from './components/ResultsView';
+import AddPlayersModal from './components/AddPlayersModal';
 import AccessGateScreen from './components/AccessGateScreen';
 import AdminAccessPanel from './components/AdminAccessPanel';
-import { generateBracket } from './utils/bracketBuilder';
+import { generateBracket, insertCompetitorsIntoBracket, hasRealCompletedMatches } from './utils/bracketBuilder';
 import { getCompetitorDivision, EVENT_TYPES, splitIntoBalancedGroups } from './data/tournamentCategories';
 import { exportTournamentJson, exportAllBracketsPdf } from './utils/downloadUtils';
 import {
@@ -193,6 +194,7 @@ function FixturesWorkspace({
   const [activeTab, setActiveTab] = useState('brackets');
   const [regenerateToast, setRegenerateToast] = useState(null);
   const [pdfExportMode, setPdfExportMode] = useState(null); // null | 'all' | 'filtered' | divId
+  const [addPlayersModalDivId, setAddPlayersModalDivId] = useState('');
   const [selectedDivisionId, setSelectedDivisionId] = useState('');
 
   // Filter state for Divisions tab and Brackets tab (auto-follows tournamentMode: Official=Regular, Group-4=Freshers)
@@ -669,6 +671,7 @@ function FixturesWorkspace({
       if (!baseDivs[divId]) {
         baseDivs[divId] = {
           id: divId,
+          baseDivId: divId,
           name: divName,
           event: compEvent,
           categoryType: compTier,
@@ -699,6 +702,7 @@ function FixturesWorkspace({
         const gId = `${div.id}_g${i + 1}`;
         groupedDivs[gId] = {
           id: gId,
+          baseDivId: div.id,
           name: `${div.name} (Group ${i + 1})`,
           event: div.event,
           categoryType: div.categoryType,
@@ -1043,6 +1047,132 @@ function FixturesWorkspace({
       };
     }, { immediatePush: true });
     alert('Brackets generated/reset for all active divisions (including single-athlete categories)!');
+  };
+
+  const handleAddPlayersToDivision = (targetDiv, entries) => {
+    if (!targetDiv || !Array.isArray(entries) || entries.length === 0) {
+      return { ok: false, message: 'No players provided.' };
+    }
+
+    const newComps = entries.map(entry => ({
+      id: 'c_' + Math.random().toString(36).slice(2, 11),
+      name: String(entry.name || '').trim(),
+      club: String(entry.club || 'Independent').trim() || 'Independent',
+      country: entry.country || 'IND',
+      event: targetDiv.event || 'Kyorugi',
+      categoryType: targetDiv.categoryType || 'Regular',
+      subCategory: targetDiv.subCategory || 'Individual',
+      gender: targetDiv.gender || 'Male',
+      ageCategory: targetDiv.ageCategory || 'Senior',
+      weightClass: targetDiv.weightClass || '',
+      rank: '',
+      seed: null
+    })).filter(c => Boolean(c.name));
+
+    if (newComps.length === 0) {
+      return { ok: false, message: 'Please enter at least one valid player name.' };
+    }
+
+    const now = Date.now();
+    const baseId = targetDiv.baseDivId || targetDiv.id;
+
+    if (tournamentMode === 'group4') {
+      const baseExisting = competitors.filter(c => getCompetitorDivision(c).divId === baseId);
+      const nextBaseList = [...baseExisting, ...newComps];
+      const nextGroups = splitIntoBalancedGroups(nextBaseList, 4);
+
+      if (nextGroups.length <= 1) {
+        const existingRounds = brackets[baseId];
+        let insertRes = insertCompetitorsIntoBracket(existingRounds, baseExisting, newComps);
+        if (insertRes.mode === 'needs_regenerate') {
+          if (!window.confirm('This bracket already has scored matches and no open BYE slots remain. Regenerate this bracket to include the new player(s)?')) {
+            return { ok: false, cancelled: true };
+          }
+          insertRes = insertCompetitorsIntoBracket(existingRounds, baseExisting, newComps, true);
+        }
+
+        applyLocalMutation(prev => ({
+          ...prev,
+          competitors: [...prev.competitors, ...newComps],
+          competitorsUpdatedAt: now,
+          brackets: {
+            ...prev.brackets,
+            [baseId]: insertRes.rounds
+          },
+          bracketUpdatedAt: {
+            ...(prev.bracketUpdatedAt || {}),
+            [baseId]: now
+          }
+        }), { immediatePush: true });
+        return { ok: true };
+      }
+
+      const anyScored = nextGroups.some((_, i) => hasRealCompletedMatches(brackets[`${baseId}_g${i + 1}`])) ||
+        hasRealCompletedMatches(brackets[baseId]);
+      if (anyScored && !window.confirm('Adding player(s) will rebalance Group-4 pools (up to 4 per pool). Regenerate affected pool brackets?')) {
+        return { ok: false, cancelled: true };
+      }
+
+      applyLocalMutation(prev => {
+        const nextBrackets = { ...prev.brackets };
+        const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+        delete nextBrackets[baseId];
+        delete nextBrackets[baseId + '_repechage'];
+
+        nextGroups.forEach((groupComps, i) => {
+          const gId = `${baseId}_g${i + 1}`;
+          nextBrackets[gId] = generateBracket(groupComps);
+          delete nextBrackets[gId + '_repechage'];
+          nextBracketUpdatedAt[gId] = now;
+        });
+
+        return {
+          ...prev,
+          competitors: [...prev.competitors, ...newComps],
+          competitorsUpdatedAt: now,
+          brackets: nextBrackets,
+          bracketUpdatedAt: nextBracketUpdatedAt
+        };
+      }, { immediatePush: true });
+
+      const preferredGroupId = `${baseId}_g1`;
+      if (targetDiv.id === baseId) {
+        setSelectedDivisionId(preferredGroupId);
+        if (addPlayersModalDivId === baseId) {
+          setAddPlayersModalDivId(preferredGroupId);
+        }
+      }
+      return { ok: true };
+    }
+
+    const existingRounds = brackets[targetDiv.id];
+    let insertRes = insertCompetitorsIntoBracket(existingRounds, targetDiv.competitors, newComps);
+    if (insertRes.mode === 'needs_regenerate') {
+      if (!window.confirm('This bracket already has scored matches and no open BYE slots remain. Regenerate this division bracket to include the new player(s)?')) {
+        return { ok: false, cancelled: true };
+      }
+      insertRes = insertCompetitorsIntoBracket(existingRounds, targetDiv.competitors, newComps, true);
+    }
+
+    applyLocalMutation(prev => {
+      const nextBrackets = {
+        ...prev.brackets,
+        [targetDiv.id]: insertRes.rounds
+      };
+      delete nextBrackets[targetDiv.id + '_repechage'];
+      return {
+        ...prev,
+        competitors: [...prev.competitors, ...newComps],
+        competitorsUpdatedAt: now,
+        brackets: nextBrackets,
+        bracketUpdatedAt: {
+          ...(prev.bracketUpdatedAt || {}),
+          [targetDiv.id]: now
+        }
+      };
+    }, { immediatePush: true });
+
+    return { ok: true };
   };
 
   const downloadDivisionsPdf = async (targetDivs, filenameLabel, exportKey) => {
@@ -1553,13 +1683,24 @@ function FixturesWorkspace({
               </select>
 
               {selectedDivisionId && !brackets[selectedDivisionId] && (
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={() => handleGenerateBracket(selectedDivisionId)}
-                  disabled={(divisions[selectedDivisionId]?.count || 0) < 1}
-                >
-                  Generate Bracket
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
+                    onClick={() => setAddPlayersModalDivId(selectedDivisionId)}
+                    title="Add player(s) directly to this division"
+                  >
+                    + Add Player
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => handleGenerateBracket(selectedDivisionId)}
+                    disabled={(divisions[selectedDivisionId]?.count || 0) < 1}
+                  >
+                    Generate Bracket
+                  </button>
+                </>
               )}
 
               <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -1600,6 +1741,7 @@ function FixturesWorkspace({
                 competitorsCount={divisions[selectedDivisionId]?.count}
                 setBrackets={setBrackets}
                 onRegenerate={() => handleGenerateBracket(selectedDivisionId)}
+                onOpenAddPlayers={() => setAddPlayersModalDivId(selectedDivisionId)}
               />
             ) : (
               <div style={{ textAlign: 'center', padding: '4rem', color: 'var(--text-muted)' }}>
@@ -1621,6 +1763,15 @@ function FixturesWorkspace({
           />
         )}
       </main>
+
+      {/* Add Player Directly to Viewed Bracket Modal */}
+      {addPlayersModalDivId && divisions[addPlayersModalDivId] && (
+        <AddPlayersModal
+          division={divisions[addPlayersModalDivId]}
+          onClose={() => setAddPlayersModalDivId('')}
+          onAddPlayers={handleAddPlayersToDivision}
+        />
+      )}
 
       {/* Multi-Device Live Sync Modal */}
       {showSyncModal && (
