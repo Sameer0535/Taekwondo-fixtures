@@ -530,12 +530,12 @@ function FixturesWorkspace({
       // 3. Initial pull on mount / room switch (standalone mode only; EvtMgr hosts sync when embedded)
       pullFromServer(roomId, true);
 
-      // 4. Periodic live sync poll (every 2.5s when visible)
+      // 4. Periodic live sync poll (every 8s when visible to avoid hammering DB quota)
       pollInterval = setInterval(() => {
         if (document.visibilityState === 'visible' && !isPushingRef.current) {
           pullFromServer(roomId, false);
         }
-      }, 2500);
+      }, 8000);
     } else {
       setSyncStatus('synced');
     }
@@ -1798,7 +1798,7 @@ function FixturesWorkspace({
                     {syncStatus === 'synced' ? 'Connected & Synced' : syncStatus === 'syncing' ? 'Syncing with server...' : 'Offline / Local Mode'}
                   </span>
                   <span className="badge badge-blue">
-                    {syncStorageMode === 'kv' ? 'Cloud KV' : syncStorageMode === 'relay' ? 'Live Server Relay' : 'Local Only'}
+                    {syncStorageMode === 'postgres' ? 'Cloud DB' : (syncStorageMode === 'kv' ? 'Cloud KV' : syncStorageMode === 'relay' ? 'Live Server Relay' : 'Local Only')}
                   </span>
                 </div>
                 <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
@@ -1839,7 +1839,7 @@ function FixturesWorkspace({
                 </button>
               </div>
 
-              {syncStorageMode === 'relay' && (
+                {(syncStorageMode === 'relay' || syncStorageMode === 'local') && (
                 <div style={{
                   padding: '0.65rem 0.85rem',
                   borderRadius: '6px',
@@ -1849,7 +1849,7 @@ function FixturesWorkspace({
                   fontSize: '0.76rem',
                   lineHeight: 1.45
                 }}>
-                  <strong>Tip for Production Multi-Region Cloud Sync:</strong> For 100% persistent cloud sync across Vercel cold starts, add <code>UPSTASH_REDIS_REST_URL</code> &amp; <code>UPSTASH_REDIS_REST_TOKEN</code> (or Vercel KV) in your Vercel project Environment Variables. The app auto-detects it with zero code changes.
+                  <strong>Tip for Production Multi-Region Cloud Sync:</strong> For 100% persistent cloud sync across Vercel cold starts, add <code>DATABASE_URL</code> (Neon Postgres) or <code>UPSTASH_REDIS_REST_URL</code> &amp; <code>UPSTASH_REDIS_REST_TOKEN</code> in your Vercel project Environment Variables. The app auto-detects it with zero code changes.
                 </div>
               )}
             </div>
@@ -2006,9 +2006,20 @@ function App() {
   useEffect(() => {
     if (embeddedEvtMgr || isAdminRoute || !accessSession?.key) return;
     const hbInterval = setInterval(() => {
-      runHeartbeat();
-    }, 30000);
-    return () => clearInterval(hbInterval);
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        runHeartbeat();
+      }
+    }, 60000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        runHeartbeat();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(hbInterval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [embeddedEvtMgr, isAdminRoute, accessSession?.key, runHeartbeat]);
 
   // Server-adjusted 1-second countdown timer; triggers immediate heartbeat confirmation at 0

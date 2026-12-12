@@ -2,6 +2,19 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { mergeDivisionRounds } from '../src/utils/bracketBuilder.js';
+import {
+  getPostgresConnectionString,
+  queryPostgresSql,
+  ensureTableSchema
+} from './_neonClient.js';
+
+const SYNC_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS tkd_live_sync_rooms (
+    room TEXT PRIMARY KEY,
+    record JSONB NOT NULL,
+    updated_at BIGINT NOT NULL
+  )
+`;
 
 // In-memory cache (warm serverless instances & single-node environments)
 const memoryStore = new Map();
@@ -17,6 +30,10 @@ function sanitizeRoomId(raw) {
 }
 
 function getStorageConfig() {
+  const pgUrl = getPostgresConnectionString();
+  if (pgUrl) {
+    return { mode: 'postgres', pgUrl };
+  }
   const redisUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
   const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
   if (redisUrl && redisToken) {
@@ -31,6 +48,26 @@ function getTempFilePath(room) {
 
 async function readRoomRecord(room) {
   const cfg = getStorageConfig();
+
+  if (cfg.mode === 'postgres') {
+    try {
+      await ensureTableSchema(cfg.pgUrl, 'live_sync_rooms', SYNC_TABLE_SQL);
+      const res = await queryPostgresSql(
+        cfg.pgUrl,
+        'SELECT record FROM tkd_live_sync_rooms WHERE room = $1 LIMIT 1',
+        [room]
+      );
+      const raw = res.rows?.[0]?.record;
+      if (raw) {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        memoryStore.set(room, parsed);
+        return parsed;
+      }
+      return null;
+    } catch (err) {
+      console.error('[live-sync] Postgres read failed, falling back to memory:', err?.message);
+    }
+  }
 
   if (cfg.mode === 'kv') {
     try {
@@ -68,6 +105,23 @@ async function readRoomRecord(room) {
 async function writeRoomRecord(room, record) {
   const cfg = getStorageConfig();
   memoryStore.set(room, record);
+
+  if (cfg.mode === 'postgres') {
+    try {
+      await ensureTableSchema(cfg.pgUrl, 'live_sync_rooms', SYNC_TABLE_SQL);
+      await queryPostgresSql(
+        cfg.pgUrl,
+        `INSERT INTO tkd_live_sync_rooms (room, record, updated_at)
+         VALUES ($1, $2::jsonb, $3)
+         ON CONFLICT (room) DO UPDATE
+         SET record = EXCLUDED.record, updated_at = EXCLUDED.updated_at`,
+        [room, JSON.stringify(record), Number(record?.updatedAt) || Date.now()]
+      );
+      return 'postgres';
+    } catch (err) {
+      console.error('[live-sync] Postgres write failed, using temp file fallback:', err?.message);
+    }
+  }
 
   if (cfg.mode === 'kv') {
     try {

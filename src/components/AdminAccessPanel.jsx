@@ -442,7 +442,7 @@ function AdminAccessPanel({ onExitAdmin }) {
             fontSize: '0.85rem',
             fontWeight: 600
           }}>
-            Local development storage mode active (no Upstash Redis / Vercel KV env vars detected). Connect Upstash Redis or Vercel KV in Vercel for cloud persistence.
+            Local development storage mode active (no cloud database env vars detected). Connect Neon Postgres or Upstash Redis in Vercel for cloud persistence.
           </div>
         )}
 

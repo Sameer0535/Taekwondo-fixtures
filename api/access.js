@@ -2,11 +2,26 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  getPostgresConnectionString,
+  queryPostgresSql,
+  ensureTableSchema
+} from './_neonClient.js';
 
 const KEYS_HASH = 'tkd_fixtures_access:keys';
 const LOCAL_FALLBACK_FILE = path.join(os.tmpdir(), 'tkd-fixtures-access-keys.json');
 const localMemoryKeys = new Map();
 
+const ACCESS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS tkd_access_keys (
+    key TEXT PRIMARY KEY,
+    data JSONB NOT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+  )
+`;
+
+const HEARTBEAT_WRITE_MIN_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -110,52 +125,116 @@ async function saveLocalFallbackMap() {
   }
 }
 
-function assertStorageConfigured(kv) {
-  if (kv) return;
+function getStorageBackend() {
+  const pgUrl = getPostgresConnectionString();
+  if (pgUrl) {
+    return { mode: 'postgres', pgUrl };
+  }
+  const kv = getKvConfig();
+  if (kv) {
+    return { mode: 'kv', kv };
+  }
   if (process.env.VERCEL === '1' || process.env.VERCEL_ENV) {
-    const err = new Error('Upstash Redis / Vercel KV is not configured in Vercel Environment Variables.');
+    return { mode: 'unconfigured' };
+  }
+  return { mode: 'local-tmp' };
+}
+
+function assertStorageConfigured(storage) {
+  if (storage?.mode === 'postgres' || storage?.mode === 'kv') return;
+  if (storage?.mode === 'unconfigured' || process.env.VERCEL === '1' || process.env.VERCEL_ENV) {
+    const err = new Error('Database storage (Neon Postgres or Upstash KV) is not configured in Vercel Environment Variables.');
     err.statusCode = 503;
     throw err;
   }
 }
 
-async function getKeyRecord(kv, cleanKey) {
-  if (kv) {
-    const raw = await runKvCommand(kv, ['HGET', KEYS_HASH, cleanKey]);
+async function getKeyRecord(storage, cleanKey) {
+  if (storage?.mode === 'postgres') {
+    await ensureTableSchema(storage.pgUrl, 'access_keys', ACCESS_TABLE_SQL);
+    const res = await queryPostgresSql(
+      storage.pgUrl,
+      'SELECT data FROM tkd_access_keys WHERE key = $1 LIMIT 1',
+      [cleanKey]
+    );
+    const raw = res.rows?.[0]?.data;
     if (!raw) return null;
     return typeof raw === 'string' ? JSON.parse(raw) : raw;
   }
-  assertStorageConfigured(kv);
+  if (storage?.mode === 'kv') {
+    const raw = await runKvCommand(storage.kv, ['HGET', KEYS_HASH, cleanKey]);
+    if (!raw) return null;
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  }
+  assertStorageConfigured(storage);
   const map = await loadLocalFallbackMap();
   return map.get(cleanKey) || null;
 }
 
-async function saveKeyRecord(kv, record) {
-  if (kv) {
-    await runKvCommand(kv, ['HSET', KEYS_HASH, record.key, JSON.stringify(record)]);
+async function saveKeyRecord(storage, record) {
+  if (storage?.mode === 'postgres') {
+    await ensureTableSchema(storage.pgUrl, 'access_keys', ACCESS_TABLE_SQL);
+    const nowTs = Date.now();
+    await queryPostgresSql(
+      storage.pgUrl,
+      `INSERT INTO tkd_access_keys (key, data, created_at, updated_at)
+       VALUES ($1, $2::jsonb, $3, $4)
+       ON CONFLICT (key) DO UPDATE
+       SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+      [
+        record.key,
+        JSON.stringify(record),
+        Number(record.createdAt) || nowTs,
+        Number(record.updatedAt) || nowTs
+      ]
+    );
     return;
   }
-  assertStorageConfigured(kv);
+  if (storage?.mode === 'kv') {
+    await runKvCommand(storage.kv, ['HSET', KEYS_HASH, record.key, JSON.stringify(record)]);
+    return;
+  }
+  assertStorageConfigured(storage);
   const map = await loadLocalFallbackMap();
   map.set(record.key, record);
   await saveLocalFallbackMap();
 }
 
-async function deleteKeyRecord(kv, cleanKey) {
-  if (kv) {
-    const deleted = await runKvCommand(kv, ['HDEL', KEYS_HASH, cleanKey]);
+async function deleteKeyRecord(storage, cleanKey) {
+  if (storage?.mode === 'postgres') {
+    await ensureTableSchema(storage.pgUrl, 'access_keys', ACCESS_TABLE_SQL);
+    const res = await queryPostgresSql(
+      storage.pgUrl,
+      'DELETE FROM tkd_access_keys WHERE key = $1 RETURNING key',
+      [cleanKey]
+    );
+    return Array.isArray(res.rows) && res.rows.length > 0;
+  }
+  if (storage?.mode === 'kv') {
+    const deleted = await runKvCommand(storage.kv, ['HDEL', KEYS_HASH, cleanKey]);
     return Number(deleted) > 0;
   }
-  assertStorageConfigured(kv);
+  assertStorageConfigured(storage);
   const map = await loadLocalFallbackMap();
   const existed = map.delete(cleanKey);
   await saveLocalFallbackMap();
   return existed;
 }
 
-async function listAllKeyRecords(kv) {
-  if (kv) {
-    const res = await runKvCommand(kv, ['HGETALL', KEYS_HASH]);
+async function listAllKeyRecords(storage) {
+  if (storage?.mode === 'postgres') {
+    await ensureTableSchema(storage.pgUrl, 'access_keys', ACCESS_TABLE_SQL);
+    const res = await queryPostgresSql(
+      storage.pgUrl,
+      'SELECT data FROM tkd_access_keys ORDER BY created_at DESC',
+      []
+    );
+    return (res.rows || [])
+      .map(r => (typeof r?.data === 'string' ? JSON.parse(r.data) : r?.data))
+      .filter(Boolean);
+  }
+  if (storage?.mode === 'kv') {
+    const res = await runKvCommand(storage.kv, ['HGETALL', KEYS_HASH]);
     const list = [];
     if (Array.isArray(res)) {
       for (let i = 0; i < res.length; i += 2) {
@@ -178,7 +257,7 @@ async function listAllKeyRecords(kv) {
     }
     return list;
   }
-  assertStorageConfigured(kv);
+  assertStorageConfigured(storage);
   const map = await loadLocalFallbackMap();
   return Array.from(map.values()).map(v => JSON.parse(JSON.stringify(v)));
 }
@@ -366,7 +445,7 @@ export default async function handler(req, res) {
   }
 
   const now = Date.now();
-  const kv = getKvConfig();
+  const storage = getStorageBackend();
 
   try {
     const urlObj = new URL(req.url, 'http://localhost');
@@ -379,9 +458,10 @@ export default async function handler(req, res) {
       return sendJson(res, 200, {
         ok: true,
         serverTime: now,
-        kvConfigured: Boolean(kv),
+        kvConfigured: storage.mode === 'postgres' || storage.mode === 'kv',
+        postgresConfigured: storage.mode === 'postgres',
         adminConfigured: Boolean(creds),
-        storageMode: kv ? 'kv' : (process.env.VERCEL === '1' ? 'unconfigured' : 'local-tmp')
+        storageMode: storage.mode
       });
     }
 
@@ -425,7 +505,7 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { ok: false, code: 'MISSING_DEVICE', error: 'Missing device identifier.', serverTime: now });
       }
 
-      const record = await getKeyRecord(kv, cleanKey);
+      const record = await getKeyRecord(storage, cleanKey);
       if (!record) {
         return sendJson(res, 404, { ok: false, code: 'NOT_FOUND', error: 'Invalid access key. Please check with the organizer.', serverTime: now });
       }
@@ -453,13 +533,24 @@ export default async function handler(req, res) {
             serverTime: now
           });
         }
+        const prevDevice = devices[existingIdx];
+        const nextLabel = deviceLabel || prevDevice.label;
+        const labelChanged = nextLabel !== prevDevice.label;
+        const staleLastSeen = (now - (Number(prevDevice.lastSeenAt) || 0)) >= HEARTBEAT_WRITE_MIN_INTERVAL_MS;
+
         devices[existingIdx] = {
-          ...devices[existingIdx],
-          label: deviceLabel || devices[existingIdx].label,
-          lastSeenAt: now
+          ...prevDevice,
+          label: nextLabel,
+          lastSeenAt: staleLastSeen || labelChanged ? now : prevDevice.lastSeenAt
         };
-        const updatedRecord = { ...record, devices, updatedAt: now };
-        await saveKeyRecord(kv, updatedRecord);
+        const updatedRecord = {
+          ...record,
+          devices,
+          updatedAt: staleLastSeen || labelChanged ? now : record.updatedAt
+        };
+        if (staleLastSeen || labelChanged) {
+          await saveKeyRecord(storage, updatedRecord);
+        }
         return sendJson(res, 200, {
           ok: true,
           valid: true,
@@ -512,7 +603,7 @@ export default async function handler(req, res) {
         updatedAt: now
       };
 
-      await saveKeyRecord(kv, updatedRecord);
+      await saveKeyRecord(storage, updatedRecord);
 
       return sendJson(res, 200, {
         ok: true,
@@ -527,7 +618,7 @@ export default async function handler(req, res) {
       const auth = requireAdminAuth(req, body, now);
       if (!auth.ok) return sendJson(res, auth.status, { ok: false, error: auth.error });
 
-      const records = await listAllKeyRecords(kv);
+      const records = await listAllKeyRecords(storage);
       const formatted = records
         .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
         .map(r => formatKeyForAdmin(r, now));
@@ -535,7 +626,9 @@ export default async function handler(req, res) {
       return sendJson(res, 200, {
         ok: true,
         serverTime: now,
-        kvConfigured: Boolean(kv),
+        kvConfigured: storage.mode === 'postgres' || storage.mode === 'kv',
+        postgresConfigured: storage.mode === 'postgres',
+        storageMode: storage.mode,
         keys: formatted
       });
     }
@@ -574,14 +667,14 @@ export default async function handler(req, res) {
         if (finalKey.length < 4) {
           return sendJson(res, 400, { ok: false, error: 'Custom key must be at least 4 characters.' });
         }
-        const existing = await getKeyRecord(kv, finalKey);
+        const existing = await getKeyRecord(storage, finalKey);
         if (existing) {
           return sendJson(res, 409, { ok: false, error: `Key "${finalKey}" already exists.` });
         }
       } else {
         for (let tries = 0; tries < 5; tries++) {
           const candidate = generateReadableKey();
-          const existing = await getKeyRecord(kv, candidate);
+          const existing = await getKeyRecord(storage, candidate);
           if (!existing) {
             finalKey = candidate;
             break;
@@ -609,7 +702,7 @@ export default async function handler(req, res) {
         updatedAt: now
       };
 
-      await saveKeyRecord(kv, record);
+      await saveKeyRecord(storage, record);
 
       return sendJson(res, 200, {
         ok: true,
@@ -628,7 +721,7 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { ok: false, error: 'Key and update operation are required.' });
       }
 
-      const record = await getKeyRecord(kv, cleanKey);
+      const record = await getKeyRecord(storage, cleanKey);
       if (!record) {
         return sendJson(res, 404, { ok: false, error: `Key "${cleanKey}" not found.` });
       }
@@ -666,7 +759,7 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { ok: false, error: `Unsupported operation: ${op}` });
       }
 
-      await saveKeyRecord(kv, next);
+      await saveKeyRecord(storage, next);
 
       return sendJson(res, 200, {
         ok: true,
@@ -684,7 +777,7 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { ok: false, error: 'Key is required.' });
       }
 
-      const deleted = await deleteKeyRecord(kv, cleanKey);
+      const deleted = await deleteKeyRecord(storage, cleanKey);
       if (!deleted) {
         return sendJson(res, 404, { ok: false, error: `Key "${cleanKey}" not found.` });
       }
