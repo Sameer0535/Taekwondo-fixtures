@@ -889,10 +889,14 @@ function buildMedalRowsForDivision(divStat) {
   return [
     {
       place: '1st Place',
+      shortRank: '1ST',
       medal: 'GOLD',
-      accentHex: '#b45309',
+      accentHex: '#92400e',
       badgeBg: '#fef3c7',
-      dotRgb: [217, 119, 6],
+      badgeBorder: '#d97706',
+      fillRgb: [254, 243, 199],
+      borderRgb: [217, 119, 6],
+      textRgb: [146, 64, 14],
       athlete: podium.first?.name || 'Pending',
       club: podium.first?.club || '—',
       country: podium.first?.country && podium.first.country !== 'none' ? podium.first.country : '—',
@@ -900,10 +904,14 @@ function buildMedalRowsForDivision(divStat) {
     },
     {
       place: '2nd Place',
+      shortRank: '2ND',
       medal: 'SILVER',
-      accentHex: '#475569',
+      accentHex: '#334155',
       badgeBg: '#f1f5f9',
-      dotRgb: [100, 116, 139],
+      badgeBorder: '#64748b',
+      fillRgb: [241, 245, 249],
+      borderRgb: [100, 116, 139],
+      textRgb: [51, 65, 85],
       athlete: podium.second?.name || 'Pending',
       club: podium.second?.club || '—',
       country: podium.second?.country && podium.second.country !== 'none' ? podium.second.country : '—',
@@ -911,10 +919,14 @@ function buildMedalRowsForDivision(divStat) {
     },
     {
       place: '3rd Place',
+      shortRank: '3RD',
       medal: 'BRONZE',
       accentHex: '#9a3412',
       badgeBg: '#ffedd5',
-      dotRgb: [194, 65, 12],
+      badgeBorder: '#c2410c',
+      fillRgb: [255, 237, 213],
+      borderRgb: [194, 65, 12],
+      textRgb: [154, 52, 18],
       athlete: podium.bronze1?.name || '—',
       club: podium.bronze1?.club || '—',
       country: podium.bronze1?.country && podium.bronze1.country !== 'none' ? podium.bronze1.country : '—',
@@ -922,10 +934,14 @@ function buildMedalRowsForDivision(divStat) {
     },
     {
       place: '3rd Place',
+      shortRank: '3RD',
       medal: 'BRONZE',
       accentHex: '#9a3412',
       badgeBg: '#ffedd5',
-      dotRgb: [194, 65, 12],
+      badgeBorder: '#c2410c',
+      fillRgb: [255, 237, 213],
+      borderRgb: [194, 65, 12],
+      textRgb: [154, 52, 18],
       athlete: podium.bronze2?.name || '—',
       club: podium.bronze2?.club || '—',
       country: podium.bronze2?.country && podium.bronze2.country !== 'none' ? podium.bronze2.country : '—',
@@ -1042,10 +1058,10 @@ export async function buildResultsPdfDoc({
     curY += hdrH;
 
     // Column Headers
-    const col1W = 36; // Standing / Medal
-    const col2W = 74; // Athlete
-    const col3W = 52; // Club / Academy
-    const col4W = CONTENT_W - col1W - col2W - col3W; // Country (20 mm)
+    const col1W = 36; // Standing / Medal Pill
+    const col2W = 62; // Athlete
+    const col3W = 68; // Club / Academy
+    const col4W = CONTENT_W - col1W - col2W - col3W; // Country (16 mm)
 
     doc.setFillColor(248, 250, 252);
     doc.rect(MARGIN_X, curY, CONTENT_W, rowHeaderH, 'FD');
@@ -1058,7 +1074,7 @@ export async function buildResultsPdfDoc({
     doc.text('NOC', MARGIN_X + col1W + col2W + col3W + col4W / 2, curY + 4.3, { align: 'center' });
     curY += rowHeaderH;
 
-    // 4 Medal Rows (1st Gold, 2nd Silver, 3rd Bronze A, 3rd Bronze B)
+    // 4 Medal Rows (1st Gold, 2nd Silver, 3rd Bronze A, 3rd Bronze B) with bordered rank pills (no plain dots)
     medalRows.forEach((row) => {
       doc.setFillColor(255, 255, 255);
       doc.setDrawColor(226, 232, 240);
@@ -1070,25 +1086,29 @@ export async function buildResultsPdfDoc({
       doc.line(MARGIN_X + col1W + col2W, curY, MARGIN_X + col1W + col2W, curY + rowH);
       doc.line(MARGIN_X + col1W + col2W + col3W, curY, MARGIN_X + col1W + col2W + col3W, curY + rowH);
 
-      // Medal dot + rank label
-      const [dr, dg, db] = row.dotRgb;
-      doc.setFillColor(dr, dg, db);
-      doc.circle(MARGIN_X + 4.5, curY + rowH / 2, 1.5, 'F');
+      // Crisp bordered rectangular medal pill badge (zero circles/dots)
+      const [fr, fg, fb] = row.fillRgb;
+      const [br, bg, bb] = row.borderRgb;
+      const [tr, tg, tb] = row.textRgb;
+      doc.setFillColor(fr, fg, fb);
+      doc.setDrawColor(br, bg, bb);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(MARGIN_X + 2.4, curY + 1.3, col1W - 4.8, rowH - 2.6, 1.1, 1.1, 'FD');
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.2);
-      doc.setTextColor(30, 41, 59);
-      doc.text(`${row.place} (${row.medal})`, MARGIN_X + 8, curY + rowH * 0.63);
+      doc.setFontSize(7.6);
+      doc.setTextColor(tr, tg, tb);
+      doc.text(`${row.shortRank} • ${row.medal}`, MARGIN_X + col1W / 2, curY + rowH * 0.62, { align: 'center' });
 
       // Athlete Name
       doc.setFont('helvetica', row.isAssigned ? 'bold' : 'normal');
-      doc.setFontSize(8.6);
+      doc.setFontSize(8.5);
       doc.setTextColor(row.isAssigned ? 15 : 148, row.isAssigned ? 23 : 163, row.isAssigned ? 42 : 184);
       doc.text(fitPdfText(doc, row.athlete, col2W - 4), MARGIN_X + col1W + 2, curY + rowH * 0.63);
 
       // Club / Academy
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.2);
+      doc.setFontSize(8.1);
       doc.setTextColor(71, 85, 105);
       doc.text(fitPdfText(doc, row.club, col3W - 4), MARGIN_X + col1W + col2W + 2, curY + rowH * 0.63);
 
@@ -1173,7 +1193,7 @@ export function buildResultsWordHtml({
     const rowsHtml = medalRows.map(row => `
       <tr>
         <td style="width:24%;padding:7px 10px;border:1px solid #cbd5e1;background:#ffffff;font-weight:bold;color:${row.accentHex};">
-          <span style="display:inline-block;padding:2px 6px;border-radius:4px;background:${row.badgeBg};font-size:9pt;">${escapeHtml(row.place)} (${escapeHtml(row.medal)})</span>
+          <span style="display:inline-block;padding:2px 7px;border-radius:4px;border:1px solid ${row.badgeBorder};background:${row.badgeBg};font-size:8.5pt;">${escapeHtml(row.shortRank)} • ${escapeHtml(row.medal)}</span>
         </td>
         <td style="width:36%;padding:7px 10px;border:1px solid #cbd5e1;background:#ffffff;font-weight:${row.isAssigned ? 'bold' : 'normal'};color:${row.isAssigned ? '#0f172a' : '#94a3b8'};">
           ${escapeHtml(row.athlete)}

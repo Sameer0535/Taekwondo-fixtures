@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import BracketView from './BracketView';
 import kyorixLogo from '../assets/kyorix-logo.png';
 import { nocToIso } from '../utils/countries';
@@ -32,32 +32,46 @@ const CourtIcon = () => (
 );
 
 const KyorixSeriesEmblem = () => (
-  <svg width="32" height="32" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+  <svg width="24" height="24" viewBox="0 0 48 48" fill="none" aria-hidden="true">
     <polygon points="24,3 41,11 45,27 33,43 15,43 3,27 7,11" fill="#17153b" stroke="#f5c451" strokeWidth="2.4" />
-    <path d="M16 32 L26 21 L20 14 L24 10 L35 20 L27 28 L33 34 L29 37 L23 31 L19 35 Z" fill="#f5c451" />
-    <circle cx="31" cy="12" r="3" fill="#f43f5e" />
+    <path d="M14 11 L20 11 L20 22 L31 11 L37 11 L24 24 L37 37 L30 37 L20 26 L20 37 L14 37 Z" fill="#f5c451" />
+    <circle cx="34" cy="11" r="2.6" fill="#f43f5e" />
   </svg>
 );
 
-const OctagonKickEmblem = () => (
-  <svg width="28" height="28" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-    <path d="M9 26 L19 16 L14 11 L17 8 L26 16 L20 22 L25 27 L22 30 L17 25 L12 29 Z" fill="currentColor" opacity="0.92" />
-    <circle cx="24" cy="9.5" r="2.5" fill="currentColor" />
+const KyorixMedalCrest = () => (
+  <svg width="22" height="22" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+    <polygon points="20,2 32,7 38,20 32,33 20,38 8,33 2,20 8,7" stroke="currentColor" strokeWidth="1.8" strokeOpacity="0.45" fill="none" />
+    <path d="M12.5 10.5 L17.2 10.5 L17.2 18.8 L25.6 10.5 L30.8 10.5 L20.8 20.2 L31 30.2 L25.2 30.2 L17.2 21.8 L17.2 30.2 L12.5 30.2 Z" fill="currentColor" />
+    <path d="M10 14.5 L29 14.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeOpacity="0.35" />
   </svg>
 );
 
 const PodiumKickerSilhouettes = () => (
   <div className="kyorix-podium-silhouette" aria-hidden="true">
-    <svg width="150" height="72" viewBox="0 0 180 90" fill="none">
+    <svg width="102" height="42" viewBox="0 0 180 90" fill="none">
       <path d="M18 88 L42 54 L35 34 L54 22 L66 36 L108 16 L114 23 L72 48 L78 88 L64 88 L59 57 L32 88 Z" fill="rgba(245, 196, 81, 0.35)" />
       <circle cx="52" cy="15" r="7" fill="rgba(245, 196, 81, 0.45)" />
     </svg>
-    <svg width="150" height="72" viewBox="0 0 180 90" fill="none">
+    <svg width="102" height="42" viewBox="0 0 180 90" fill="none">
       <path d="M162 88 L138 54 L145 34 L126 22 L114 36 L72 16 L66 23 L108 48 L102 88 L116 88 L121 57 L148 88 Z" fill="rgba(244, 63, 94, 0.28)" />
       <circle cx="128" cy="15" r="7" fill="rgba(244, 63, 94, 0.36)" />
     </svg>
   </div>
 );
+
+function sortStatsComparator(a, b) {
+  const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
+  if (tierCmp !== 0) return tierCmp;
+  const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
+  if (evCmp !== 0) return evCmp;
+  const subCmp = (a.subCategory || 'Individual').localeCompare(b.subCategory || 'Individual');
+  if (subCmp !== 0) return subCmp;
+  const ageA = AGE_ORDER_MAP[a.ageCategory] ?? 99;
+  const ageB = AGE_ORDER_MAP[b.ageCategory] ?? 99;
+  if (ageA !== ageB) return ageA - ageB;
+  return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
+}
 
 function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, totalCourts = 4, setBrackets }) {
   const [selectedCourt, setSelectedCourt] = useState('all');
@@ -71,7 +85,20 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
   const [selectedStatus, setSelectedStatus] = useState('all');
   const [eventHeadline, setEventHeadline] = useState('KYORIX TAEKWONDO CHAMPIONSHIP');
   const [eventVenueLine, setEventVenueLine] = useState('Official Championship Series • Standings');
-  const [exportBusy, setExportBusy] = useState(null); // null | 'pdf' | 'word' | 'divPdf' | 'divWord'
+  const [exportBusy, setExportBusy] = useState(null); // null | 'pdf' | 'word' | 'allPdf' | 'allWord' | 'divPdf' | 'divWord'
+  const [showDownloadMenu, setShowDownloadMenu] = useState(false);
+  const downloadMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!showDownloadMenu) return;
+    const handleOutside = (e) => {
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target)) {
+        setShowDownloadMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showDownloadMenu]);
 
   // 1. Gather all divisions with their brackets, court assignments, and calculate completion statistics
   const allDivisionStats = useMemo(() => {
@@ -161,7 +188,7 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
       };
     });
 
-    return list;
+    return list.sort(sortStatsComparator);
   }, [divisions, brackets, divisionCourts]);
 
   // 2. Cascading filter scopes matching Divisions & Brackets tabs
@@ -252,18 +279,7 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
   const filteredDivisionStats = useMemo(() => {
     return ageScopedStats
       .filter(d => activeGender === 'all' || (d.gender || 'Male') === activeGender)
-      .sort((a, b) => {
-        const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
-        if (tierCmp !== 0) return tierCmp;
-        const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
-        if (evCmp !== 0) return evCmp;
-        const subCmp = (a.subCategory || 'Individual').localeCompare(b.subCategory || 'Individual');
-        if (subCmp !== 0) return subCmp;
-        const ageA = AGE_ORDER_MAP[a.ageCategory] ?? 99;
-        const ageB = AGE_ORDER_MAP[b.ageCategory] ?? 99;
-        if (ageA !== ageB) return ageA - ageB;
-        return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
-      });
+      .sort(sortStatsComparator);
   }, [ageScopedStats, activeGender]);
 
   const hasActiveFilters = (
@@ -311,14 +327,15 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
     return parts.join('_');
   }, [selectedCourt, selectedTier, selectedEvent, activeSubCategory, activeAgeCategory, activeGender, selectedStatus]);
 
-  const handleDownloadResultsPdf = async (list, stem, key) => {
+  const handleDownloadResultsPdf = async (list, stem, key, customFilterSummary = null) => {
     if (!list || list.length === 0 || exportBusy) return;
+    setShowDownloadMenu(false);
     setExportBusy(key);
     try {
       await exportResultsPdf({
         divisionStatsList: list,
         tournamentTitle: eventHeadline || 'Official Tournament Medal Standings',
-        filterSummary: list.length === 1 ? list[0].name : activeFilterSummary,
+        filterSummary: customFilterSummary || (list.length === 1 ? list[0].name : activeFilterSummary),
         filenameLabel: stem,
         logoSrc: kyorixLogo
       });
@@ -330,14 +347,15 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
     }
   };
 
-  const handleDownloadResultsWord = async (list, stem, key) => {
+  const handleDownloadResultsWord = async (list, stem, key, customFilterSummary = null) => {
     if (!list || list.length === 0 || exportBusy) return;
+    setShowDownloadMenu(false);
     setExportBusy(key);
     try {
       await exportResultsWord({
         divisionStatsList: list,
         tournamentTitle: eventHeadline || 'Official Tournament Medal Standings',
-        filterSummary: list.length === 1 ? list[0].name : activeFilterSummary,
+        filterSummary: customFilterSummary || (list.length === 1 ? list[0].name : activeFilterSummary),
         filenameLabel: stem,
         logoSrc: kyorixLogo
       });
@@ -472,38 +490,127 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
             <span style={{ padding: '0.25rem 0.6rem', borderRadius: '6px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', color: 'var(--text-muted)', fontWeight: '600' }}>
               {statsSummary.completedMatches}/{statsSummary.totalMatches} Matches ({statsSummary.matchPercent}%)
             </span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => handleDownloadResultsPdf(filteredDivisionStats, exportFileStem, 'pdf')}
-              disabled={filteredDivisionStats.length === 0 || !!exportBusy}
-              style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
-              title="Download clean category-wise Podium Standings in PDF"
-            >
-              {exportBusy === 'pdf' ? 'Building PDF...' : `Export Results PDF (${filteredDivisionStats.length})`}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => handleDownloadResultsWord(filteredDivisionStats, exportFileStem, 'word')}
-              disabled={filteredDivisionStats.length === 0 || !!exportBusy}
-              style={{ borderColor: '#0284c7', color: '#0369a1', backgroundColor: '#f0f9ff' }}
-              title="Download clean category-wise Podium Standings as Word (.doc)"
-            >
-              {exportBusy === 'word' ? 'Building Word...' : `Export Results Word (${filteredDivisionStats.length})`}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => exportResultsCsv(
-                filteredDivisionStats,
-                selectedCourt === 'all' ? 'tournament_results' : `court_${selectedCourt}_results`
+            <div className="results-download-wrapper" ref={downloadMenuRef}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setShowDownloadMenu(prev => !prev)}
+                disabled={allDivisionStats.length === 0 || !!exportBusy}
+                title="Download podium standings for All categories, Filtered categories, or Selected division"
+              >
+                {exportBusy ? 'Preparing File...' : 'Download Results ▾'}
+              </button>
+
+              {showDownloadMenu && (
+                <div className="results-download-menu">
+                  <div className="results-download-section">
+                    All Categories ({allDivisionStats.length})
+                  </div>
+                  <button
+                    type="button"
+                    className="results-download-item"
+                    disabled={allDivisionStats.length === 0}
+                    onClick={() => handleDownloadResultsPdf(allDivisionStats, 'all_podium_results', 'allPdf', `All Divisions (${allDivisionStats.length})`)}
+                  >
+                    <span>Download All (PDF)</span>
+                    <span className="results-download-badge">{allDivisionStats.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="results-download-item"
+                    disabled={allDivisionStats.length === 0}
+                    onClick={() => handleDownloadResultsWord(allDivisionStats, 'all_podium_results', 'allWord', `All Divisions (${allDivisionStats.length})`)}
+                  >
+                    <span>Download All (Word .doc)</span>
+                    <span className="results-download-badge">{allDivisionStats.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="results-download-item"
+                    disabled={allDivisionStats.length === 0}
+                    onClick={() => {
+                      setShowDownloadMenu(false);
+                      exportResultsCsv(allDivisionStats, 'all_tournament_results');
+                    }}
+                  >
+                    <span>Download All (CSV)</span>
+                    <span className="results-download-badge">{allDivisionStats.length}</span>
+                  </button>
+
+                  <div className="results-download-divider" />
+
+                  <div className="results-download-section">
+                    Filtered Full List ({filteredDivisionStats.length})
+                  </div>
+                  <button
+                    type="button"
+                    className="results-download-item"
+                    disabled={filteredDivisionStats.length === 0}
+                    onClick={() => handleDownloadResultsPdf(filteredDivisionStats, exportFileStem, 'pdf')}
+                  >
+                    <span>Download Filtered List (PDF)</span>
+                    <span className="results-download-badge">{filteredDivisionStats.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="results-download-item"
+                    disabled={filteredDivisionStats.length === 0}
+                    onClick={() => handleDownloadResultsWord(filteredDivisionStats, exportFileStem, 'word')}
+                  >
+                    <span>Download Filtered List (Word .doc)</span>
+                    <span className="results-download-badge">{filteredDivisionStats.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="results-download-item"
+                    disabled={filteredDivisionStats.length === 0}
+                    onClick={() => {
+                      setShowDownloadMenu(false);
+                      exportResultsCsv(filteredDivisionStats, exportFileStem);
+                    }}
+                  >
+                    <span>Download Filtered List (CSV)</span>
+                    <span className="results-download-badge">{filteredDivisionStats.length}</span>
+                  </button>
+
+                  {selectedDivision && (
+                    <>
+                      <div className="results-download-divider" />
+                      <div className="results-download-section">
+                        Selected Division Only
+                      </div>
+                      <button
+                        type="button"
+                        className="results-download-item"
+                        onClick={() => handleDownloadResultsPdf([selectedDivision], `${selectedDivision.name}_podium`, 'divPdf')}
+                      >
+                        <span>Current Division (PDF)</span>
+                        <span className="results-download-badge">1</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="results-download-item"
+                        onClick={() => handleDownloadResultsWord([selectedDivision], `${selectedDivision.name}_podium`, 'divWord')}
+                      >
+                        <span>Current Division (Word .doc)</span>
+                        <span className="results-download-badge">1</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="results-download-item"
+                        onClick={() => {
+                          setShowDownloadMenu(false);
+                          exportResultsCsv([selectedDivision], selectedDivision.name);
+                        }}
+                      >
+                        <span>Current Division (CSV)</span>
+                        <span className="results-download-badge">1</span>
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
-              disabled={filteredDivisionStats.length === 0}
-              title="Download medal standings and match progress as CSV (Excel compatible)"
-            >
-              Export CSV
-            </button>
+            </div>
           </div>
 
         {/* Tier & Event Filter Pills */}
@@ -866,7 +973,7 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
                         onChange={(e) => setEventHeadline(e.target.value)}
                         placeholder="Championship Title"
                         aria-label="Championship Title"
-                        style={{ maxWidth: '240px', fontSize: '0.8rem', padding: '0.28rem 0.55rem', fontWeight: 600 }}
+                        style={{ minWidth: '260px', maxWidth: '340px', flex: '1 1 260px', fontSize: '0.8rem', padding: '0.28rem 0.55rem', fontWeight: 600 }}
                       />
                       <input
                         type="text"
@@ -875,41 +982,16 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
                         onChange={(e) => setEventVenueLine(e.target.value)}
                         placeholder="Date / Venue Subtitle"
                         aria-label="Date or Venue Subtitle"
-                        style={{ maxWidth: '230px', fontSize: '0.8rem', padding: '0.28rem 0.55rem' }}
+                        style={{ minWidth: '230px', maxWidth: '310px', flex: '1 1 240px', fontSize: '0.8rem', padding: '0.28rem 0.55rem' }}
                       />
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => handleDownloadResultsPdf([selectedDivision], `${selectedDivision.name}_podium`, 'divPdf')}
-                        disabled={!!exportBusy}
-                        style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
-                      >
-                        {exportBusy === 'divPdf' ? 'PDF...' : 'Division PDF'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => handleDownloadResultsWord([selectedDivision], `${selectedDivision.name}_podium`, 'divWord')}
-                        disabled={!!exportBusy}
-                        style={{ borderColor: '#0284c7', color: '#0369a1', backgroundColor: '#f0f9ff' }}
-                      >
-                        {exportBusy === 'divWord' ? 'Word...' : 'Division Word (.doc)'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => exportResultsCsv([selectedDivision], selectedDivision.name)}
-                      >
-                        Division CSV
-                      </button>
-                      <button
-                        type="button"
                         className="btn btn-primary btn-sm"
                         onClick={() => window.print()}
                       >
-                        Print Formal
+                        Print Standings
                       </button>
                     </div>
                   </div>
@@ -977,8 +1059,8 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
                             <div key={slot.key} className={`kyorix-medal-row ${slot.tierClass}`}>
                               <div className="kyorix-octagon-medal" title={`${slot.rank} • ${slot.label} MEDAL`}>
                                 <div className="kyorix-octagon-inner">
-                                  <OctagonKickEmblem />
-                                  <span style={{ fontSize: '0.68rem', fontWeight: 900, letterSpacing: '0.06em', lineHeight: 1 }}>
+                                  <KyorixMedalCrest />
+                                  <span style={{ fontSize: '0.58rem', fontWeight: 900, letterSpacing: '0.06em', lineHeight: 1 }}>
                                     {slot.rank}
                                   </span>
                                 </div>
@@ -1048,9 +1130,9 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
                     </div>
                   )}
 
-                  {/* Completed Matches Section */}
+                  {/* Completed Matches Section (Screen Only — Excluded from Podium Print) */}
                   {selectedDivision.matchHistory.length > 0 && (
-                    <div>
+                    <div className="no-print">
                       <h3 style={{ fontSize: '1rem', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
                         Completed Matches ({selectedDivision.matchHistory.length})
                       </h3>
