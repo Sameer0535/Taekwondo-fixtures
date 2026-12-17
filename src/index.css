@@ -1031,12 +1031,17 @@ body {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+
+  .podium-print-only {
+    display: block !important;
+  }
 }
 
 .print-only-header,
 .print-only-page,
 .print-page-header,
-.standings-print {
+.standings-print,
+.podium-print-only {
   display: none;
 }
 
@@ -1184,5 +1189,337 @@ body {
   .form-row {
     grid-template-columns: 1fr;
     gap: 0.75rem;
+  }
+}
+
+/* =====================================================================
+   KYORIX CHAMPIONSHIP PODIUM SHOWCASE (Screen Viewing Only — .no-print)
+   Fresh Midnight-Indigo / Crimson-Obsidian & Metallic Champagne-Gold Theme
+   ===================================================================== */
+.kyorix-podium-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: 2rem 2.25rem 3.25rem;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(245, 196, 81, 0.16) 0%, transparent 55%),
+    radial-gradient(circle at 12% 20%, rgba(220, 38, 38, 0.16) 0%, transparent 45%),
+    radial-gradient(circle at 88% 82%, rgba(99, 102, 241, 0.18) 0%, transparent 52%),
+    linear-gradient(155deg, #090d1a 0%, #151738 46%, #241029 82%, #0a0f1f 100%);
+  border: 1px solid rgba(245, 196, 81, 0.28);
+  box-shadow: 0 24px 48px -12px rgba(9, 13, 26, 0.55);
+  color: #f8fafc;
+}
+
+.kyorix-podium-beam-left {
+  position: absolute;
+  top: 22px;
+  left: -42px;
+  width: 190px;
+  height: 22px;
+  background: linear-gradient(90deg, rgba(245, 196, 81, 0.9), rgba(245, 196, 81, 0));
+  transform: rotate(-32deg);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.kyorix-podium-beam-right {
+  position: absolute;
+  top: 68px;
+  right: -60px;
+  width: 240px;
+  height: 18px;
+  background: linear-gradient(270deg, rgba(244, 63, 94, 0.75), rgba(244, 63, 94, 0));
+  transform: rotate(-32deg);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.kyorix-podium-topbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.kyorix-podium-logo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.kyorix-podium-logo-badge img {
+  height: 36px;
+  width: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.kyorix-podium-series-emblem {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.42rem 0.9rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(245, 196, 81, 0.35);
+  backdrop-filter: blur(6px);
+  text-align: right;
+}
+
+.kyorix-podium-hero {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  max-width: 780px;
+  margin: 0 auto 2rem;
+}
+
+.kyorix-podium-event-name {
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #f8fafc;
+  line-height: 1.2;
+}
+
+.kyorix-podium-event-sub {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-top: 0.25rem;
+  letter-spacing: 0.03em;
+}
+
+.kyorix-podium-hairline {
+  height: 1.5px;
+  width: 78%;
+  max-width: 560px;
+  margin: 0.85rem auto;
+  background: linear-gradient(90deg, transparent 0%, rgba(245, 196, 81, 0.92) 50%, transparent 100%);
+}
+
+.kyorix-podium-division-headline {
+  font-size: clamp(1.2rem, 2.5vw, 1.75rem);
+  font-weight: 900;
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: linear-gradient(180deg, #fff3c4 0%, #f5c451 55%, #d9931c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  line-height: 1.25;
+  padding: 0 0.5rem;
+}
+
+.kyorix-podium-meta {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin-top: 0.45rem;
+  letter-spacing: 0.04em;
+}
+
+.kyorix-podium-ribbon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  margin-top: 1.15rem;
+}
+
+.kyorix-podium-ribbon-line {
+  flex: 1;
+  max-width: 140px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(245, 196, 81, 0.85));
+}
+
+.kyorix-podium-ribbon-line.right {
+  background: linear-gradient(270deg, transparent, rgba(245, 196, 81, 0.85));
+}
+
+.kyorix-podium-ribbon {
+  display: inline-block;
+  padding: 0.36rem 2.2rem;
+  background: linear-gradient(180deg, #ffe799 0%, #eec04c 52%, #b78114 100%);
+  color: #0b0f19;
+  font-weight: 900;
+  font-size: 0.92rem;
+  letter-spacing: 0.28em;
+  transform: skewX(-24deg);
+  box-shadow: 0 6px 18px rgba(238, 192, 76, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.65);
+  border-radius: 3px;
+}
+
+.kyorix-podium-ribbon span {
+  display: inline-block;
+  transform: skewX(24deg);
+}
+
+.kyorix-podium-bars {
+  position: relative;
+  z-index: 2;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.05rem;
+}
+
+.kyorix-medal-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 78px;
+}
+
+.kyorix-octagon-medal {
+  position: relative;
+  z-index: 3;
+  width: 78px;
+  height: 78px;
+  flex-shrink: 0;
+  clip-path: polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+.kyorix-octagon-inner {
+  width: 100%;
+  height: 100%;
+  clip-path: polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+
+.kyorix-medal-gold .kyorix-octagon-medal {
+  background: linear-gradient(145deg, #fff5c0 0%, #eab308 48%, #925c07 100%);
+}
+.kyorix-medal-gold .kyorix-octagon-inner {
+  background: radial-gradient(circle at 30% 30%, #facc15 0%, #ca8a04 75%, #854d0e 100%);
+  color: #3b2100;
+}
+
+.kyorix-medal-silver .kyorix-octagon-medal {
+  background: linear-gradient(145deg, #ffffff 0%, #cbd5e1 52%, #64748b 100%);
+}
+.kyorix-medal-silver .kyorix-octagon-inner {
+  background: radial-gradient(circle at 30% 30%, #f1f5f9 0%, #94a3b8 75%, #475569 100%);
+  color: #0f172a;
+}
+
+.kyorix-medal-bronze .kyorix-octagon-medal {
+  background: linear-gradient(145deg, #fed7aa 0%, #ea580c 48%, #7c2d12 100%);
+}
+.kyorix-medal-bronze .kyorix-octagon-inner {
+  background: radial-gradient(circle at 30% 30%, #fb923c 0%, #c2410c 78%, #6c2710 100%);
+  color: #320f04;
+}
+
+.kyorix-result-banner {
+  flex: 1;
+  margin-left: -24px;
+  padding: 0.78rem 2rem 0.78rem 2.75rem;
+  transform: skewX(-18deg);
+  border-radius: 6px;
+  background: linear-gradient(180deg, #ffffff 0%, #eef2f7 100%);
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 62px;
+}
+
+.kyorix-medal-gold .kyorix-result-banner {
+  border: 2.5px solid #eab308;
+  box-shadow: 0 10px 26px rgba(234, 179, 8, 0.25);
+}
+
+.kyorix-medal-silver .kyorix-result-banner {
+  border: 2.5px solid #94a3b8;
+  box-shadow: 0 10px 26px rgba(148, 163, 184, 0.22);
+}
+
+.kyorix-medal-bronze .kyorix-result-banner {
+  border: 2.5px solid #d97706;
+  box-shadow: 0 10px 26px rgba(217, 119, 6, 0.22);
+}
+
+.kyorix-result-content {
+  transform: skewX(18deg);
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.kyorix-result-athlete {
+  font-size: clamp(1.05rem, 2vw, 1.35rem);
+  font-weight: 800;
+  color: #17153b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.kyorix-result-club {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.kyorix-podium-silhouette {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-top: 1.5rem;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .kyorix-podium-stage {
+    padding: 1.25rem 1rem 2rem;
+  }
+  .kyorix-octagon-medal {
+    width: 62px;
+    height: 62px;
+  }
+  .kyorix-result-banner {
+    margin-left: -16px;
+    padding: 0.65rem 1.1rem 0.65rem 1.75rem;
+    transform: skewX(-10deg);
+  }
+  .kyorix-result-content {
+    transform: skewX(10deg);
+  }
+  .kyorix-podium-topbar {
+    flex-direction: column;
+    align-items: center;
   }
 }

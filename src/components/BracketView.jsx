@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import MatchModal from './MatchModal';
 import kyorixLogo from '../assets/kyorix-logo.png';
-import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState } from '../utils/bracketBuilder';
+import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState, placeCompetitorInBracket } from '../utils/bracketBuilder';
 import {
   CARD_H,
   COL_W,
@@ -33,6 +33,8 @@ function BracketView({
   setBrackets,
   onRegenerate,
   onOpenAddPlayers,
+  onOpenManagePlayers,
+  onCrossDivisionDrop,
   hideHeaderTitle = false
 }) {
   const [selectedMatch, setSelectedMatch] = useState(null);
@@ -202,31 +204,65 @@ function BracketView({
   };
 
   // Drag and Drop Player Seeding Swap Handlers
-  const isBracketStarted = rounds.some(round => round.some(m => m.status === 'completed'));
+  const isBracketStarted = rounds.some(round =>
+    round.some(m => m.status === 'completed' && !m.isSingleCompetitor && m.winType !== 'BYE')
+  );
   const isDragEnabled = !isBracketStarted;
 
   const handleDragStart = (e, competitorId) => {
-    e.dataTransfer.setData("application/json", JSON.stringify({ competitorId }));
+    e.dataTransfer.setData("application/json", JSON.stringify({ competitorId, divisionId }));
     e.dataTransfer.effectAllowed = "move";
   };
 
   const handleDragOver = (e) => {
+    if (!isDragEnabled) return;
     e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
   };
 
-  const handleDrop = (e, targetCompetitorId) => {
+  const handleDrop = (e, targetCompetitorId, targetMatchId = null, targetSide = null) => {
     e.preventDefault();
+    e.stopPropagation();
     if (!isDragEnabled) return;
 
     try {
       const dataStr = e.dataTransfer.getData("application/json");
       if (!dataStr) return;
-      const { competitorId: sourceCompetitorId } = JSON.parse(dataStr);
+      const parsed = JSON.parse(dataStr);
+      const sourceCompetitorId = parsed.competitorId;
+      const sourceDivisionId = parsed.divisionId || divisionId;
+
+      if (!sourceCompetitorId) return;
+
+      if (sourceDivisionId !== divisionId) {
+        if (onCrossDivisionDrop) {
+          onCrossDivisionDrop({
+            sourceDivisionId,
+            sourceCompetitorId,
+            targetDivisionId: divisionId,
+            targetCompetitorId: targetCompetitorId || null,
+            targetMatchId,
+            targetSide
+          });
+        }
+        return;
+      }
 
       if (sourceCompetitorId === targetCompetitorId) return;
 
       setBrackets(prev => {
         const currentRounds = prev[divisionId];
+        if (!currentRounds) return prev;
+
+        if (!targetCompetitorId && targetMatchId && targetSide) {
+          const placed = placeCompetitorInBracket(currentRounds, sourceCompetitorId, targetMatchId, targetSide);
+          if (!placed.ok) return prev;
+          return {
+            ...prev,
+            [divisionId]: placed.rounds
+          };
+        }
+
         const clonedRounds = JSON.parse(JSON.stringify(currentRounds));
         const round0 = clonedRounds[0];
 
@@ -397,6 +433,17 @@ function BracketView({
               title="Add player(s) directly to this division and update bracket"
             >
               + Add Player
+            </button>
+          )}
+          {onOpenManagePlayers && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+              onClick={onOpenManagePlayers}
+              title="Delete or place/move athletes in this viewed bracket"
+            >
+              Delete / Place
             </button>
           )}
           {onRegenerate && (
@@ -576,8 +623,8 @@ function BracketView({
                           onMouseLeave={() => setHoveredCompetitorId(null)}
                           draggable={isDragEnabled && match.p1 !== null}
                           onDragStart={isDragEnabled && match.p1 !== null ? (e) => handleDragStart(e, match.p1.id) : undefined}
-                          onDragOver={isDragEnabled ? handleDragOver : undefined}
-                          onDrop={isDragEnabled && match.p1 !== null ? (e) => handleDrop(e, match.p1.id) : undefined}
+                          onDragOver={isDragEnabled && (match.p1 !== null || rIndex === 0) ? handleDragOver : undefined}
+                          onDrop={isDragEnabled && (match.p1 !== null || rIndex === 0) ? (e) => handleDrop(e, match.p1?.id || null, match.id, 'p1') : undefined}
                         >
                           <div className="comp-bar blue-bar"></div>
                           
@@ -610,8 +657,8 @@ function BracketView({
                           onMouseLeave={() => setHoveredCompetitorId(null)}
                           draggable={isDragEnabled && match.p2 !== null}
                           onDragStart={isDragEnabled && match.p2 !== null ? (e) => handleDragStart(e, match.p2.id) : undefined}
-                          onDragOver={isDragEnabled ? handleDragOver : undefined}
-                          onDrop={isDragEnabled && match.p2 !== null ? (e) => handleDrop(e, match.p2.id) : undefined}
+                          onDragOver={isDragEnabled && (match.p2 !== null || rIndex === 0) ? handleDragOver : undefined}
+                          onDrop={isDragEnabled && (match.p2 !== null || rIndex === 0) ? (e) => handleDrop(e, match.p2?.id || null, match.id, 'p2') : undefined}
                         >
                           <div className="comp-bar red-bar"></div>
                           

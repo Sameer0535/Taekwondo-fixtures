@@ -4,10 +4,24 @@ import CompetitorList from './components/CompetitorList';
 import BracketView from './components/BracketView';
 import ResultsView from './components/ResultsView';
 import AddPlayersModal from './components/AddPlayersModal';
+import ManageBracketPlayersModal from './components/ManageBracketPlayersModal';
 import AccessGateScreen from './components/AccessGateScreen';
 import AdminAccessPanel from './components/AdminAccessPanel';
-import { generateBracket, insertCompetitorsIntoBracket, hasRealCompletedMatches } from './utils/bracketBuilder';
-import { getCompetitorDivision, EVENT_TYPES, splitIntoBalancedGroups } from './data/tournamentCategories';
+import {
+  generateBracket,
+  insertCompetitorsIntoBracket,
+  hasRealCompletedMatches,
+  placeCompetitorInBracket,
+  removeCompetitorFromBracket,
+  swapCompetitorsAcrossBrackets
+} from './utils/bracketBuilder';
+import {
+  getCompetitorDivision,
+  EVENT_TYPES,
+  splitIntoBalancedGroups,
+  buildGroup4Pools,
+  AGE_ORDER_MAP
+} from './data/tournamentCategories';
 import { exportTournamentJson, exportAllBracketsPdf } from './utils/downloadUtils';
 import {
   loadStoredAccessSession,
@@ -195,6 +209,8 @@ function FixturesWorkspace({
   const [regenerateToast, setRegenerateToast] = useState(null);
   const [pdfExportMode, setPdfExportMode] = useState(null); // null | 'all' | 'filtered' | divId
   const [addPlayersModalDivId, setAddPlayersModalDivId] = useState('');
+  const [managePlayersModalDivId, setManagePlayersModalDivId] = useState('');
+  const [dragTargetGroupId, setDragTargetGroupId] = useState('');
   const [selectedDivisionId, setSelectedDivisionId] = useState('');
 
   // Filter state for Divisions tab and Brackets tab (auto-follows tournamentMode: Official=Regular, Group-4=Freshers)
@@ -693,64 +709,38 @@ function FixturesWorkspace({
 
     const groupedDivs = {};
     Object.values(baseDivs).forEach(div => {
-      const groups = splitIntoBalancedGroups(div.competitors, 4);
-      if (groups.length <= 1) {
-        groupedDivs[div.id] = div;
+      const { pools, usesManualGroups } = buildGroup4Pools(div.competitors, 4);
+      if (pools.length <= 1) {
+        groupedDivs[div.id] = {
+          ...div,
+          groupIndex: 1,
+          totalGroups: 1,
+          usesManualGroups
+        };
         return;
       }
-      groups.forEach((groupComps, i) => {
-        const gId = `${div.id}_g${i + 1}`;
+      pools.forEach(pool => {
+        const gId = `${div.id}_g${pool.groupIndex}`;
         groupedDivs[gId] = {
           id: gId,
           baseDivId: div.id,
-          name: `${div.name} (Group ${i + 1})`,
+          groupIndex: pool.groupIndex,
+          totalGroups: pools.length,
+          usesManualGroups,
+          name: `${div.name} (Group ${pool.groupIndex})`,
           event: div.event,
           categoryType: div.categoryType,
           gender: div.gender,
           ageCategory: div.ageCategory,
           subCategory: div.subCategory,
           weightClass: div.weightClass,
-          count: groupComps.length,
-          competitors: groupComps
+          count: pool.competitors.length,
+          competitors: pool.competitors
         };
       });
     });
     return groupedDivs;
   }, [competitors, tournamentMode]);
-
-  const AGE_ORDER_MAP = useMemo(() => ({
-    'Children': 1,
-    'Kids (9 yrs and below)': 2,
-    'Kids': 2,
-    'Under 10': 3,
-    'Sub Junior': 4,
-    'Junior I (Age 10 to 12 yrs)': 5,
-    'Junior I': 5,
-    'Cadet': 6,
-    'Junior II (Age 13 to 15 yrs)': 7,
-    'Junior II': 7,
-    'Under 14': 8,
-    'Junior': 9,
-    'Junior III (Age 16 to 18 yrs)': 10,
-    'Junior III (Under 18 Years)': 10,
-    'Under 17': 11,
-    'Under 17 Years': 11,
-    'Over 17': 12,
-    'Over 17 Years': 12,
-    'Senior I (Age 19 and above)': 13,
-    'Senior I': 13,
-    'Senior': 14,
-    'Under 30 Yrs': 15,
-    'Senior II (Under 39 Years)': 16,
-    'Above 30 Yrs': 17,
-    'Senior III (Under 49 Years)': 18,
-    'Senior IV (Under 59 Years)': 19,
-    'Master I (Under 69 Years)': 20,
-    'Master II (Over 70 Years)': 21,
-    'Individual': 22,
-    'Dasara': 23,
-    'Para K41/K44': 24
-  }), []);
 
   // Cascading filter options derived from active divisions
   const tierAndEventDivs = useMemo(() => {
@@ -795,7 +785,7 @@ function FixturesWorkspace({
         return a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: 'base' });
       })
       .map(([value, count]) => ({ value, count }));
-  }, [categoryScopedDivs, AGE_ORDER_MAP]);
+  }, [categoryScopedDivs]);
 
   const activeAgeFilter = (divFilterAge === 'all' || availableAgeDivisions.some(a => a.value === divFilterAge))
     ? divFilterAge
@@ -848,7 +838,7 @@ function FixturesWorkspace({
         if (ageA !== ageB) return ageA - ageB;
         return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
       });
-  }, [ageScopedDivs, activeGenderFilter, AGE_ORDER_MAP]);
+  }, [ageScopedDivs, activeGenderFilter]);
 
   const hasNarrowingFilters = (
     divFilterEvent !== 'all' ||
@@ -1077,8 +1067,55 @@ function FixturesWorkspace({
     const baseId = targetDiv.baseDivId || targetDiv.id;
 
     if (tournamentMode === 'group4') {
+      const siblingDivs = Object.values(divisions)
+        .filter(d => (d.baseDivId || d.id) === baseId)
+        .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1));
+
+      // If adding to a specific group pool that still fits <= 4, keep existing group memberships intact
+      if (siblingDivs.length > 1 && targetDiv.groupIndex && (targetDiv.count + newComps.length <= 4)) {
+        const groupNoByCompId = {};
+        siblingDivs.forEach(sib => {
+          sib.competitors.forEach(c => {
+            groupNoByCompId[c.id] = sib.groupIndex || 1;
+          });
+        });
+        const stampedNewComps = newComps.map(c => ({ ...c, groupNo: targetDiv.groupIndex }));
+        const existingTargetRounds = brackets[targetDiv.id];
+        let insertRes = insertCompetitorsIntoBracket(existingTargetRounds, targetDiv.competitors, stampedNewComps);
+        if (insertRes.mode === 'needs_regenerate') {
+          if (!window.confirm('This group bracket already has scored matches. Regenerate this group bracket to include the new player(s)?')) {
+            return { ok: false, cancelled: true };
+          }
+          insertRes = insertCompetitorsIntoBracket(existingTargetRounds, targetDiv.competitors, stampedNewComps, true);
+        }
+
+        applyLocalMutation(prev => ({
+          ...prev,
+          competitors: [
+            ...prev.competitors.map(c => (
+              groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
+            )),
+            ...stampedNewComps
+          ],
+          competitorsUpdatedAt: now,
+          brackets: {
+            ...prev.brackets,
+            [targetDiv.id]: insertRes.rounds
+          },
+          bracketUpdatedAt: {
+            ...(prev.bracketUpdatedAt || {}),
+            [targetDiv.id]: now
+          }
+        }), { immediatePush: true });
+        return { ok: true };
+      }
+
       const baseExisting = competitors.filter(c => getCompetitorDivision(c).divId === baseId);
-      const nextBaseList = [...baseExisting, ...newComps];
+      const nextBaseList = [...baseExisting, ...newComps].map(c => {
+        const clone = { ...c };
+        delete clone.groupNo;
+        return clone;
+      });
       const nextGroups = splitIntoBalancedGroups(nextBaseList, 4);
 
       if (nextGroups.length <= 1) {
@@ -1118,6 +1155,10 @@ function FixturesWorkspace({
         const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
         delete nextBrackets[baseId];
         delete nextBrackets[baseId + '_repechage'];
+        siblingDivs.forEach(sib => {
+          delete nextBrackets[sib.id];
+          delete nextBrackets[sib.id + '_repechage'];
+        });
 
         nextGroups.forEach((groupComps, i) => {
           const gId = `${baseId}_g${i + 1}`;
@@ -1128,7 +1169,15 @@ function FixturesWorkspace({
 
         return {
           ...prev,
-          competitors: [...prev.competitors, ...newComps],
+          competitors: [
+            ...prev.competitors.map(c => {
+              if (getCompetitorDivision(c).divId !== baseId) return c;
+              const clone = { ...c };
+              delete clone.groupNo;
+              return clone;
+            }),
+            ...newComps
+          ],
           competitorsUpdatedAt: now,
           brackets: nextBrackets,
           bracketUpdatedAt: nextBracketUpdatedAt
@@ -1173,6 +1222,451 @@ function FixturesWorkspace({
     }, { immediatePush: true });
 
     return { ok: true };
+  };
+
+  const handlePlacePlayerInDivision = (divId, compId, targetMatchId, targetSide) => {
+    const existingRounds = brackets[divId];
+    if (!Array.isArray(existingRounds) || existingRounds.length === 0) {
+      return { ok: false, error: 'Generate this bracket first before placing players into slots.' };
+    }
+    const placed = placeCompetitorInBracket(existingRounds, compId, targetMatchId, targetSide);
+    if (!placed.ok) {
+      return { ok: false, error: placed.error || 'Could not place athlete in that slot.' };
+    }
+    const now = Date.now();
+    applyLocalMutation(prev => {
+      const nextBrackets = {
+        ...prev.brackets,
+        [divId]: placed.rounds
+      };
+      delete nextBrackets[divId + '_repechage'];
+      return {
+        ...prev,
+        brackets: nextBrackets,
+        bracketUpdatedAt: {
+          ...(prev.bracketUpdatedAt || {}),
+          [divId]: now
+        }
+      };
+    }, { immediatePush: true });
+    return { ok: true };
+  };
+
+  const handleDeletePlayerFromDivision = (divId, compId) => {
+    const targetDiv = divisions[divId];
+    if (!targetDiv) return { ok: false, error: 'Division not found.' };
+
+    const existingRounds = brackets[divId];
+    const remainingInTarget = targetDiv.competitors.filter(c => c.id !== compId);
+    let removeRes = { ok: true, rounds: null };
+
+    if (Array.isArray(existingRounds) && existingRounds.length > 0 && remainingInTarget.length > 0) {
+      removeRes = removeCompetitorFromBracket(existingRounds, targetDiv.competitors, compId, false);
+      if (removeRes.mode === 'needs_regenerate') {
+        if (!window.confirm('Removing this athlete affects a completed match. Regenerate the bracket without this athlete?')) {
+          return { ok: false, cancelled: true };
+        }
+        removeRes = removeCompetitorFromBracket(existingRounds, targetDiv.competitors, compId, true);
+      }
+      if (!removeRes.ok) {
+        return { ok: false, error: removeRes.error || 'Could not update bracket.' };
+      }
+    }
+
+    const now = Date.now();
+    const baseId = targetDiv.baseDivId || targetDiv.id;
+    let nextSelectedId = selectedDivisionId;
+
+    if (tournamentMode === 'group4') {
+      const currentSiblings = Object.values(divisions)
+        .filter(d => (d.baseDivId || d.id) === baseId)
+        .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1));
+
+      // Preserve explicit group memberships across surviving sibling pools
+      const groupNoByCompId = {};
+      currentSiblings.forEach(sib => {
+        sib.competitors.forEach(c => {
+          if (c.id !== compId) groupNoByCompId[c.id] = sib.groupIndex || 1;
+        });
+      });
+
+      const updatedBaseComps = competitors
+        .filter(c => c.id !== compId && getCompetitorDivision(c).divId === baseId)
+        .map(c => ({ ...c, groupNo: groupNoByCompId[c.id] }));
+
+      const { pools: nextPools } = buildGroup4Pools(updatedBaseComps, 4);
+
+      applyLocalMutation(prev => {
+        const nextComps = prev.competitors
+          .filter(c => c.id !== compId)
+          .map(c => (groupNoByCompId[c.id] ? { ...c, groupNo: groupNoByCompId[c.id] } : c));
+
+        const nextBrackets = { ...prev.brackets };
+        const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+
+        // Map old groupNo -> old divId so surviving unaffected pools keep their brackets
+        const oldDivIdByOrigGroupNo = {};
+        currentSiblings.forEach(sib => {
+          oldDivIdByOrigGroupNo[sib.groupIndex || 1] = sib.id;
+        });
+
+        delete nextBrackets[baseId];
+        delete nextBrackets[baseId + '_repechage'];
+        currentSiblings.forEach(sib => {
+          delete nextBrackets[sib.id];
+          delete nextBrackets[sib.id + '_repechage'];
+        });
+
+        if (nextPools.length === 1) {
+          const singlePool = nextPools[0];
+          const oldId = oldDivIdByOrigGroupNo[singlePool.originalGroupNo];
+          const rounds = oldId === divId
+            ? removeRes.rounds
+            : (Array.isArray(prev.brackets[oldId]) && prev.brackets[oldId].length > 0 ? prev.brackets[oldId] : null);
+          if (rounds) {
+            nextBrackets[baseId] = rounds;
+            nextBracketUpdatedAt[baseId] = now;
+          }
+        } else if (nextPools.length > 1) {
+          nextPools.forEach(pool => {
+            const newGId = `${baseId}_g${pool.groupIndex}`;
+            const oldId = oldDivIdByOrigGroupNo[pool.originalGroupNo];
+            const rounds = oldId === divId
+              ? removeRes.rounds
+              : (Array.isArray(prev.brackets[oldId]) && prev.brackets[oldId].length > 0 ? prev.brackets[oldId] : null);
+            if (rounds) {
+              nextBrackets[newGId] = rounds;
+              nextBracketUpdatedAt[newGId] = now;
+            }
+          });
+        }
+
+        return {
+          ...prev,
+          competitors: nextComps,
+          competitorsUpdatedAt: now,
+          brackets: nextBrackets,
+          bracketUpdatedAt: nextBracketUpdatedAt
+        };
+      }, { immediatePush: true });
+
+      if (nextPools.length === 0) {
+        if (selectedDivisionId === divId) nextSelectedId = '';
+      } else if (nextPools.length === 1) {
+        nextSelectedId = baseId;
+      } else if (remainingInTarget.length === 0) {
+        nextSelectedId = `${baseId}_g${nextPools[0].groupIndex}`;
+      }
+      if (nextSelectedId !== selectedDivisionId) {
+        setSelectedDivisionId(nextSelectedId);
+      }
+      return { ok: true, emptied: remainingInTarget.length === 0 };
+    }
+
+    applyLocalMutation(prev => {
+      const nextComps = prev.competitors.filter(c => c.id !== compId);
+      const nextBrackets = { ...prev.brackets };
+      const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+
+      if (remainingInTarget.length === 0 || !removeRes.rounds) {
+        delete nextBrackets[divId];
+        delete nextBrackets[divId + '_repechage'];
+      } else {
+        nextBrackets[divId] = removeRes.rounds;
+        delete nextBrackets[divId + '_repechage'];
+        nextBracketUpdatedAt[divId] = now;
+      }
+
+      return {
+        ...prev,
+        competitors: nextComps,
+        competitorsUpdatedAt: now,
+        brackets: nextBrackets,
+        bracketUpdatedAt: nextBracketUpdatedAt
+      };
+    }, { immediatePush: true });
+
+    if (remainingInTarget.length === 0 && selectedDivisionId === divId) {
+      setSelectedDivisionId('');
+    }
+    return { ok: true, emptied: remainingInTarget.length === 0 };
+  };
+
+  const handleCrossGroupDrop = ({
+    sourceDivisionId,
+    sourceCompetitorId,
+    targetDivisionId,
+    targetCompetitorId = null,
+    targetMatchId = null,
+    targetSide = null
+  }) => {
+    const sourceDiv = divisions[sourceDivisionId];
+    const targetDiv = divisions[targetDivisionId];
+    if (!sourceDiv || !targetDiv || sourceDivisionId === targetDivisionId) {
+      return { ok: false, error: 'Select a different group to move or swap.' };
+    }
+
+    const sourceBaseId = sourceDiv.baseDivId || sourceDiv.id;
+    const targetBaseId = targetDiv.baseDivId || targetDiv.id;
+    if (sourceBaseId !== targetBaseId) {
+      return { ok: false, error: 'Athletes can only be dragged between groups of the same category.' };
+    }
+
+    const siblingDivs = Object.values(divisions)
+      .filter(d => (d.baseDivId || d.id) === targetBaseId)
+      .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1));
+
+    // Stamp current groupIndex on every athlete in this category so group memberships persist
+    const groupNoByCompId = {};
+    siblingDivs.forEach(sib => {
+      sib.competitors.forEach(c => {
+        groupNoByCompId[c.id] = sib.groupIndex || 1;
+      });
+    });
+
+    const sourceComp = sourceDiv.competitors.find(c => c.id === sourceCompetitorId);
+    if (!sourceComp) return { ok: false, error: 'Source athlete not found.' };
+
+    const now = Date.now();
+
+    // SWAP when dropped onto a specific opponent in another group
+    if (targetCompetitorId) {
+      const targetComp = targetDiv.competitors.find(c => c.id === targetCompetitorId);
+      if (!targetComp) return { ok: false, error: 'Target athlete not found.' };
+
+      const roundsA = brackets[sourceDivisionId];
+      const roundsB = brackets[targetDivisionId];
+      let nextRoundsA = roundsA;
+      let nextRoundsB = roundsB;
+
+      if (Array.isArray(roundsA) && roundsA.length > 0 && Array.isArray(roundsB) && roundsB.length > 0) {
+        const swapRes = swapCompetitorsAcrossBrackets(roundsA, roundsB, sourceCompetitorId, targetCompetitorId);
+        if (!swapRes.ok) {
+          alert(swapRes.error || 'Cannot swap athletes between these groups.');
+          return { ok: false, error: swapRes.error };
+        }
+        nextRoundsA = swapRes.roundsA;
+        nextRoundsB = swapRes.roundsB;
+      } else {
+        if (hasRealCompletedMatches(roundsA) || hasRealCompletedMatches(roundsB)) {
+          if (!window.confirm('Swapping across groups will regenerate an affected ungenerated/scored bracket. Continue?')) {
+            return { ok: false, cancelled: true };
+          }
+        }
+        nextRoundsA = generateBracket(sourceDiv.competitors.map(c => (c.id === sourceCompetitorId ? targetComp : c)));
+        nextRoundsB = generateBracket(targetDiv.competitors.map(c => (c.id === targetCompetitorId ? sourceComp : c)));
+      }
+
+      const srcGroupNo = sourceDiv.groupIndex || 1;
+      const dstGroupNo = targetDiv.groupIndex || 1;
+      groupNoByCompId[sourceCompetitorId] = dstGroupNo;
+      groupNoByCompId[targetCompetitorId] = srcGroupNo;
+
+      applyLocalMutation(prev => ({
+        ...prev,
+        competitors: prev.competitors.map(c => (
+          groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
+        )),
+        competitorsUpdatedAt: now,
+        brackets: {
+          ...prev.brackets,
+          [sourceDivisionId]: nextRoundsA,
+          [targetDivisionId]: nextRoundsB
+        },
+        bracketUpdatedAt: {
+          ...(prev.bracketUpdatedAt || {}),
+          [sourceDivisionId]: now,
+          [targetDivisionId]: now
+        }
+      }), { immediatePush: true });
+
+      return { ok: true, message: `Swapped ${sourceComp.name} with ${targetComp.name}.` };
+    }
+
+    // MOVE into target group (allowed when target group currently has < 4 athletes)
+    if ((targetDiv.count || 0) >= 4) {
+      const msg = `Group ${targetDiv.groupIndex} already has 4 athletes. Drag directly onto an athlete in Group ${targetDiv.groupIndex} to swap.`;
+      alert(msg);
+      return { ok: false, error: msg };
+    }
+
+    const roundsSrc = brackets[sourceDivisionId];
+    const roundsDst = brackets[targetDivisionId];
+    if (hasRealCompletedMatches(roundsSrc) || hasRealCompletedMatches(roundsDst)) {
+      if (!window.confirm(`Moving ${sourceComp.name} to Group ${targetDiv.groupIndex} will update affected scored brackets. Continue?`)) {
+        return { ok: false, cancelled: true };
+      }
+    }
+
+    const movedComp = { ...sourceComp, groupNo: targetDiv.groupIndex || 1 };
+    groupNoByCompId[sourceCompetitorId] = targetDiv.groupIndex || 1;
+
+    // Update target group bracket
+    let nextTargetRounds = null;
+    const targetNextComps = [...targetDiv.competitors, movedComp];
+    if (Array.isArray(roundsDst) && roundsDst.length > 0) {
+      const ins = insertCompetitorsIntoBracket(roundsDst, targetDiv.competitors, [movedComp], true);
+      nextTargetRounds = ins.rounds;
+      if (nextTargetRounds && targetMatchId && targetSide) {
+        const placed = placeCompetitorInBracket(nextTargetRounds, sourceCompetitorId, targetMatchId, targetSide);
+        if (placed.ok) nextTargetRounds = placed.rounds;
+      }
+    } else {
+      nextTargetRounds = generateBracket(targetNextComps);
+    }
+
+    // Update source group bracket if athletes remain
+    const sourceNextComps = sourceDiv.competitors.filter(c => c.id !== sourceCompetitorId);
+    let nextSourceRounds = null;
+    if (sourceNextComps.length > 0 && Array.isArray(roundsSrc) && roundsSrc.length > 0) {
+      const rem = removeCompetitorFromBracket(roundsSrc, sourceDiv.competitors, sourceCompetitorId, true);
+      nextSourceRounds = rem.ok ? rem.rounds : generateBracket(sourceNextComps);
+    } else if (sourceNextComps.length > 0) {
+      nextSourceRounds = generateBracket(sourceNextComps);
+    }
+
+    const updatedBaseComps = competitors
+      .filter(c => getCompetitorDivision(c).divId === targetBaseId)
+      .map(c => ({ ...c, groupNo: groupNoByCompId[c.id] }));
+    const { pools: nextPools } = buildGroup4Pools(updatedBaseComps, 4);
+
+    applyLocalMutation(prev => {
+      const nextComps = prev.competitors.map(c => (
+        groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
+      ));
+
+      const nextBrackets = { ...prev.brackets };
+      const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+
+      const oldDivIdByOrigGroupNo = {};
+      siblingDivs.forEach(sib => {
+        oldDivIdByOrigGroupNo[sib.groupIndex || 1] = sib.id;
+      });
+
+      delete nextBrackets[targetBaseId];
+      delete nextBrackets[targetBaseId + '_repechage'];
+      siblingDivs.forEach(sib => {
+        delete nextBrackets[sib.id];
+        delete nextBrackets[sib.id + '_repechage'];
+      });
+
+      const resolvePoolRounds = (oldId) => {
+        if (oldId === sourceDivisionId) return nextSourceRounds;
+        if (oldId === targetDivisionId) return nextTargetRounds;
+        return Array.isArray(prev.brackets[oldId]) && prev.brackets[oldId].length > 0
+          ? prev.brackets[oldId]
+          : null;
+      };
+
+      if (nextPools.length === 1) {
+        const singleRounds = resolvePoolRounds(oldDivIdByOrigGroupNo[nextPools[0].originalGroupNo]);
+        if (singleRounds) {
+          nextBrackets[targetBaseId] = singleRounds;
+          nextBracketUpdatedAt[targetBaseId] = now;
+        }
+      } else {
+        nextPools.forEach(pool => {
+          const newGId = `${targetBaseId}_g${pool.groupIndex}`;
+          const poolRounds = resolvePoolRounds(oldDivIdByOrigGroupNo[pool.originalGroupNo]);
+          if (poolRounds) {
+            nextBrackets[newGId] = poolRounds;
+            nextBracketUpdatedAt[newGId] = now;
+          }
+        });
+      }
+
+      return {
+        ...prev,
+        competitors: nextComps,
+        competitorsUpdatedAt: now,
+        brackets: nextBrackets,
+        bracketUpdatedAt: nextBracketUpdatedAt
+      };
+    }, { immediatePush: true });
+
+    if (nextPools.length === 1) {
+      setSelectedDivisionId(targetBaseId);
+    } else if (sourceNextComps.length === 0) {
+      const targetPool = nextPools.find(p => p.competitors.some(c => c.id === sourceCompetitorId));
+      if (targetPool) {
+        setSelectedDivisionId(`${targetBaseId}_g${targetPool.groupIndex}`);
+      }
+    }
+
+    return { ok: true, message: `Moved ${sourceComp.name} to Group ${targetDiv.groupIndex}.` };
+  };
+
+  const handleMovePlayerToGroup = (sourceDivId, compId, targetDivId) => {
+    return handleCrossGroupDrop({
+      sourceDivisionId: sourceDivId,
+      sourceCompetitorId: compId,
+      targetDivisionId: targetDivId,
+      targetCompetitorId: null
+    });
+  };
+
+  const handleRebalanceGroup4Category = (baseDivId) => {
+    const siblingDivs = Object.values(divisions).filter(d => (d.baseDivId || d.id) === baseDivId);
+    const anyScored = siblingDivs.some(sib => hasRealCompletedMatches(brackets[sib.id]));
+    if (anyScored && !window.confirm('Rebalancing groups will reset custom group moves and regenerate pool brackets. Continue?')) {
+      return;
+    }
+
+    const baseComps = competitors
+      .filter(c => getCompetitorDivision(c).divId === baseDivId)
+      .map(c => {
+        const clone = { ...c };
+        delete clone.groupNo;
+        return clone;
+      });
+    const nextGroups = splitIntoBalancedGroups(baseComps, 4);
+    const now = Date.now();
+
+    applyLocalMutation(prev => {
+      const nextComps = prev.competitors.map(c => {
+        if (getCompetitorDivision(c).divId !== baseDivId) return c;
+        const clone = { ...c };
+        delete clone.groupNo;
+        return clone;
+      });
+
+      const nextBrackets = { ...prev.brackets };
+      const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+
+      delete nextBrackets[baseDivId];
+      delete nextBrackets[baseDivId + '_repechage'];
+      siblingDivs.forEach(sib => {
+        delete nextBrackets[sib.id];
+        delete nextBrackets[sib.id + '_repechage'];
+      });
+
+      if (nextGroups.length <= 1) {
+        if (baseComps.length >= 1) {
+          nextBrackets[baseDivId] = generateBracket(baseComps);
+          nextBracketUpdatedAt[baseDivId] = now;
+        }
+      } else {
+        nextGroups.forEach((grp, idx) => {
+          const gId = `${baseDivId}_g${idx + 1}`;
+          nextBrackets[gId] = generateBracket(grp);
+          nextBracketUpdatedAt[gId] = now;
+        });
+      }
+
+      return {
+        ...prev,
+        competitors: nextComps,
+        competitorsUpdatedAt: now,
+        brackets: nextBrackets,
+        bracketUpdatedAt: nextBracketUpdatedAt
+      };
+    }, { immediatePush: true });
+
+    if (nextGroups.length <= 1) {
+      setSelectedDivisionId(baseDivId);
+    } else {
+      setSelectedDivisionId(`${baseDivId}_g1`);
+    }
   };
 
   const downloadDivisionsPdf = async (targetDivs, filenameLabel, exportKey) => {
@@ -1640,19 +2134,36 @@ function FixturesWorkspace({
           </div>
         )}
 
-        {activeTab === 'brackets' && (
+        {activeTab === 'brackets' && (() => {
+          const activeViewingDiv = selectedDivisionId ? divisions[selectedDivisionId] : null;
+          const activeBaseId = activeViewingDiv ? (activeViewingDiv.baseDivId || activeViewingDiv.id) : null;
+          const activeSiblingGroups = (tournamentMode === 'group4' && activeBaseId)
+            ? Object.values(divisions)
+                .filter(d => (d.baseDivId || d.id) === activeBaseId)
+                .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1))
+            : [];
+          const isMultiGroupViewing = tournamentMode === 'group4' && activeSiblingGroups.length > 1;
+          const hasCustomGroupOverrides = activeSiblingGroups.some(g => g.usesManualGroups);
+
+          return (
           <div className="card">
             {/* Multi-Filter Pills & Dropdowns for Brackets */}
             {renderDivisionFilterBar()}
 
             <div className="card-title no-print" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                {selectedDivisionId && divisions[selectedDivisionId] && (
-                  <span className={`badge ${divisions[selectedDivisionId].categoryType === 'Freshers' ? 'badge-green' : 'badge-blue'}`}>
-                    {divisions[selectedDivisionId].categoryType === 'Freshers' ? 'Freshers' : 'Regular'}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {activeViewingDiv && (
+                  <span className={`badge ${activeViewingDiv.categoryType === 'Freshers' ? 'badge-green' : 'badge-blue'}`}>
+                    {activeViewingDiv.categoryType === 'Freshers' ? 'Freshers' : 'Regular'}
                   </span>
                 )}
-                <span>{selectedDivisionId && divisions[selectedDivisionId] ? divisions[selectedDivisionId].name : 'Bracket Viewer'}</span>
+                <span>
+                  {activeViewingDiv
+                    ? (isMultiGroupViewing
+                      ? `${activeViewingDiv.name.replace(/\s*\(Group \d+\)$/i, '')} (${activeSiblingGroups.length} Groups)`
+                      : activeViewingDiv.name)
+                    : 'Bracket Viewer'}
+                </span>
               </div>
 
               <select
@@ -1682,7 +2193,7 @@ function FixturesWorkspace({
                 )}
               </select>
 
-              {selectedDivisionId && !brackets[selectedDivisionId] && (
+              {selectedDivisionId && !isMultiGroupViewing && !brackets[selectedDivisionId] && (
                 <>
                   <button
                     type="button"
@@ -1694,6 +2205,15 @@ function FixturesWorkspace({
                     + Add Player
                   </button>
                   <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+                    onClick={() => setManagePlayersModalDivId(selectedDivisionId)}
+                    title="Delete or manage athletes in this division"
+                  >
+                    Delete / Place
+                  </button>
+                  <button
                     className="btn btn-primary btn-sm"
                     onClick={() => handleGenerateBracket(selectedDivisionId)}
                     disabled={(divisions[selectedDivisionId]?.count || 0) < 1}
@@ -1701,6 +2221,56 @@ function FixturesWorkspace({
                     Generate Bracket
                   </button>
                 </>
+              )}
+
+              {isMultiGroupViewing && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {activeSiblingGroups.some(grp => !brackets[grp.id]) && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        const now = Date.now();
+                        applyLocalMutation(prev => {
+                          const nextBrackets = { ...prev.brackets };
+                          const nextUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+                          activeSiblingGroups.forEach(grp => {
+                            if (!nextBrackets[grp.id] && grp.competitors.length >= 1) {
+                              nextBrackets[grp.id] = generateBracket(grp.competitors);
+                              nextUpdatedAt[grp.id] = now;
+                            }
+                          });
+                          return {
+                            ...prev,
+                            brackets: nextBrackets,
+                            bracketUpdatedAt: nextUpdatedAt
+                          };
+                        }, { immediatePush: true });
+                      }}
+                    >
+                      Generate All {activeSiblingGroups.length} Groups
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => downloadDivisionsPdf(activeSiblingGroups, activeViewingDiv?.name?.replace(/\s*\(Group \d+\)$/i, '') || 'group4_category', `cat_${activeBaseId}`)}
+                    disabled={!!pdfExportMode}
+                    title="Download all groups of this category in one PDF"
+                  >
+                    {pdfExportMode === `cat_${activeBaseId}` ? 'Building PDF...' : `Category PDF (${activeSiblingGroups.length} Groups)`}
+                  </button>
+                  {hasCustomGroupOverrides && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleRebalanceGroup4Category(activeBaseId)}
+                      title="Reset manual cross-group moves and auto-balance groups"
+                    >
+                      Rebalance Groups
+                    </button>
+                  )}
+                </div>
               )}
 
               <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -1730,7 +2300,193 @@ function FixturesWorkspace({
               </div>
             </div>
 
-            {selectedDivisionId && brackets[selectedDivisionId] ? (
+            {isMultiGroupViewing ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                <div
+                  className="no-print"
+                  style={{
+                    padding: '0.65rem 0.9rem',
+                    borderRadius: '8px',
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid var(--border-color)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.6rem',
+                    fontSize: '0.82rem',
+                    color: 'var(--text-muted)'
+                  }}
+                >
+                  <span>
+                    <strong>All {activeSiblingGroups.length} Pools Shown Together:</strong> Drag any athlete onto an opponent in another group to swap pools, or drop onto a group header to move into an open slot (max 4 per pool).
+                  </span>
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {activeSiblingGroups.map(grp => (
+                      <a
+                        key={grp.id}
+                        href={`#group-panel-${grp.id}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setSelectedDivisionId(grp.id);
+                          const el = document.getElementById(`group-panel-${grp.id}`);
+                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className={`btn btn-sm ${grp.id === selectedDivisionId ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ padding: '0.2rem 0.6rem', fontSize: '0.75rem', textDecoration: 'none' }}
+                      >
+                        Group {grp.groupIndex} ({grp.count})
+                      </a>
+                    ))}
+                  </div>
+                </div>
+
+                {activeSiblingGroups.map(grp => {
+                  const grpRounds = brackets[grp.id];
+                  const isDropHovered = dragTargetGroupId === grp.id;
+                  return (
+                    <div
+                      key={grp.id}
+                      id={`group-panel-${grp.id}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragTargetGroupId !== grp.id) setDragTargetGroupId(grp.id);
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget)) {
+                          setDragTargetGroupId('');
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragTargetGroupId('');
+                        try {
+                          const dataStr = e.dataTransfer.getData('application/json');
+                          if (!dataStr) return;
+                          const parsed = JSON.parse(dataStr);
+                          if (parsed.competitorId && parsed.divisionId && parsed.divisionId !== grp.id) {
+                            handleCrossGroupDrop({
+                              sourceDivisionId: parsed.divisionId,
+                              sourceCompetitorId: parsed.competitorId,
+                              targetDivisionId: grp.id,
+                              targetCompetitorId: null
+                            });
+                          }
+                        } catch {
+                          // ignore invalid drop payload
+                        }
+                      }}
+                      style={{
+                        border: isDropHovered
+                          ? '2px dashed #2563eb'
+                          : grp.id === selectedDivisionId
+                            ? '2px solid #93c5fd'
+                            : '1px solid var(--border-color)',
+                        borderRadius: '10px',
+                        padding: '0.9rem',
+                        backgroundColor: isDropHovered ? '#eff6ff' : '#ffffff',
+                        transition: 'border-color 0.15s ease, background-color 0.15s ease',
+                        pageBreakAfter: 'always'
+                      }}
+                    >
+                      <div
+                        className="no-print"
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.6rem',
+                          marginBottom: '0.65rem',
+                          paddingBottom: '0.55rem',
+                          borderBottom: '1px solid var(--border-color)'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <span className="badge badge-blue" style={{ fontSize: '0.8rem', padding: '0.25rem 0.6rem' }}>
+                            Group {grp.groupIndex}
+                          </span>
+                          <strong style={{ fontSize: '0.95rem', color: 'var(--text-main)' }}>{grp.name}</strong>
+                          <span className={`badge ${grp.count < 4 ? 'badge-green' : 'badge-gray'}`}>
+                            {grp.count} / 4 Athletes
+                          </span>
+                          {grp.count < 4 && (
+                            <span style={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 600 }}>
+                              • Open drop slot
+                            </span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                          <select
+                            className="form-control"
+                            style={{ width: 'auto', minWidth: '105px', fontSize: '0.8rem', padding: '0.25rem 0.45rem' }}
+                            value={divisionCourts[grp.id] || ''}
+                            onChange={(e) => handleAssignCourt(grp.id, e.target.value)}
+                          >
+                            <option value="">Unassigned</option>
+                            {Array.from({ length: totalCourts }, (_, i) => i + 1).map(cNum => (
+                              <option key={cNum} value={cNum}>Court {cNum}</option>
+                            ))}
+                          </select>
+
+                          {!grpRounds && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
+                                onClick={() => setAddPlayersModalDivId(grp.id)}
+                              >
+                                + Add Player
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+                                onClick={() => setManagePlayersModalDivId(grp.id)}
+                              >
+                                Delete / Place
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => handleGenerateBracket(grp.id)}
+                                disabled={grp.count < 1}
+                              >
+                                Generate Bracket
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {grpRounds ? (
+                        <BracketView
+                          divisionId={grp.id}
+                          divisionName={grp.name}
+                          courtNo={divisionCourts[grp.id]}
+                          rounds={grpRounds}
+                          event={grp.event}
+                          categoryType={grp.categoryType}
+                          competitorsCount={grp.count}
+                          setBrackets={setBrackets}
+                          onRegenerate={() => handleGenerateBracket(grp.id)}
+                          onOpenAddPlayers={() => setAddPlayersModalDivId(grp.id)}
+                          onOpenManagePlayers={() => setManagePlayersModalDivId(grp.id)}
+                          onCrossDivisionDrop={handleCrossGroupDrop}
+                          hideHeaderTitle={true}
+                        />
+                      ) : (
+                        <div style={{ textAlign: 'center', padding: '1.75rem', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                          No bracket generated for Group {grp.groupIndex} yet ({grp.count} {grp.count === 1 ? 'athlete' : 'athletes'}: {grp.competitors.map(c => c.name).join(', ')}).
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : selectedDivisionId && brackets[selectedDivisionId] ? (
               <BracketView
                 divisionId={selectedDivisionId}
                 divisionName={divisions[selectedDivisionId]?.name}
@@ -1742,6 +2498,8 @@ function FixturesWorkspace({
                 setBrackets={setBrackets}
                 onRegenerate={() => handleGenerateBracket(selectedDivisionId)}
                 onOpenAddPlayers={() => setAddPlayersModalDivId(selectedDivisionId)}
+                onOpenManagePlayers={() => setManagePlayersModalDivId(selectedDivisionId)}
+                onCrossDivisionDrop={handleCrossGroupDrop}
               />
             ) : (
               <div style={{ textAlign: 'center', padding: '4rem', color: 'var(--text-muted)' }}>
@@ -1751,7 +2509,8 @@ function FixturesWorkspace({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {activeTab === 'results' && (
           <ResultsView
@@ -1770,6 +2529,25 @@ function FixturesWorkspace({
           division={divisions[addPlayersModalDivId]}
           onClose={() => setAddPlayersModalDivId('')}
           onAddPlayers={handleAddPlayersToDivision}
+        />
+      )}
+
+      {/* Manage (Delete / Place / Move Group) Players in Viewed Bracket Modal */}
+      {managePlayersModalDivId && divisions[managePlayersModalDivId] && (
+        <ManageBracketPlayersModal
+          division={divisions[managePlayersModalDivId]}
+          rounds={brackets[managePlayersModalDivId] || []}
+          siblingGroups={
+            tournamentMode === 'group4'
+              ? Object.values(divisions)
+                  .filter(d => (d.baseDivId || d.id) === (divisions[managePlayersModalDivId].baseDivId || divisions[managePlayersModalDivId].id))
+                  .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1))
+              : []
+          }
+          onClose={() => setManagePlayersModalDivId('')}
+          onPlacePlayer={handlePlacePlayerInDivision}
+          onMoveToGroup={handleMovePlayerToGroup}
+          onDeletePlayer={handleDeletePlayerFromDivision}
         />
       )}
 
@@ -1839,7 +2617,7 @@ function FixturesWorkspace({
                 </button>
               </div>
 
-                {(syncStorageMode === 'relay' || syncStorageMode === 'local') && (
+              {(syncStorageMode === 'relay' || syncStorageMode === 'local') && (
                 <div style={{
                   padding: '0.65rem 0.85rem',
                   borderRadius: '6px',

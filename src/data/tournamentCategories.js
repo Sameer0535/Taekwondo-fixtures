@@ -772,3 +772,126 @@ export function splitIntoBalancedGroups(items, maxGroupSize = 4) {
   }
   return groups;
 }
+
+export const AGE_ORDER_MAP = {
+  'Peewee': 0,
+  'Children': 1,
+  'Kids (9 yrs and below)': 2,
+  'Kids': 2,
+  'Under 10': 3,
+  'Sub-Junior': 4,
+  'Sub Junior': 4,
+  'Junior I (Age 10 to 12 yrs)': 5,
+  'Junior I': 5,
+  'Cadet': 6,
+  'Junior II (Age 13 to 15 yrs)': 7,
+  'Junior II': 7,
+  'Under 14': 8,
+  'Junior': 9,
+  'Junior III (Age 16 to 18 yrs)': 10,
+  'Junior III (Under 18 Years)': 10,
+  'Junior III': 10,
+  'Under 17': 11,
+  'Under 17 Years': 11,
+  'Over 17': 12,
+  'Over 17 Years': 12,
+  'Senior I (Age 19 and above)': 13,
+  'Senior I': 13,
+  'Senior': 14,
+  'Under 22': 14,
+  'Under 30 Yrs': 15,
+  'Under 30': 15,
+  'Senior II (Under 39 Years)': 16,
+  'Senior II': 16,
+  'Under 40': 16,
+  'Above 30 Yrs': 17,
+  'Above 30': 17,
+  'Senior III (Under 49 Years)': 18,
+  'Senior III': 18,
+  'Under 50': 18,
+  'Senior IV (Under 59 Years)': 19,
+  'Senior IV': 19,
+  'Under 60': 19,
+  'Master I (Under 69 Years)': 20,
+  'Master I': 20,
+  'Under 65': 20,
+  'Master II (Over 70 Years)': 21,
+  'Master II': 21,
+  'Over 60': 21,
+  'Over 65': 21,
+  'Individual': 22,
+  'Dasara': 23,
+  'Para K41/K44': 24
+};
+
+export function sortAgeDivisions(ages) {
+  return [...ages].sort((a, b) => {
+    const oA = AGE_ORDER_MAP[a] ?? 99;
+    const oB = AGE_ORDER_MAP[b] ?? 99;
+    if (oA !== oB) return oA - oB;
+    return String(a).localeCompare(String(b));
+  });
+}
+
+/**
+ * Builds Group-4 pools respecting explicit manual `groupNo` overrides if present,
+ * otherwise falls back to balanced splitting via `splitIntoBalancedGroups`.
+ */
+export function buildGroup4Pools(items, maxGroupSize = 4) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { pools: [], usesManualGroups: false };
+  }
+
+  const hasManual = items.some(c => Number.isInteger(Number(c.groupNo)) && Number(c.groupNo) >= 1);
+  if (!hasManual) {
+    const groups = splitIntoBalancedGroups(items, maxGroupSize);
+    return {
+      pools: groups.map((groupComps, idx) => ({
+        groupIndex: idx + 1,
+        originalGroupNo: idx + 1,
+        competitors: groupComps
+      })),
+      usesManualGroups: false
+    };
+  }
+
+  const buckets = new Map();
+  const ungrouped = [];
+
+  items.forEach(c => {
+    const g = Number(c.groupNo);
+    if (Number.isInteger(g) && g >= 1) {
+      if (!buckets.has(g)) buckets.set(g, []);
+      buckets.get(g).push(c);
+    } else {
+      ungrouped.push(c);
+    }
+  });
+
+  if (ungrouped.length > 0) {
+    const sortedKeys = [...buckets.keys()].sort((a, b) => a - b);
+    let maxKey = sortedKeys.length > 0 ? sortedKeys[sortedKeys.length - 1] : 0;
+    ungrouped.forEach(c => {
+      let targetKey = sortedKeys.find(k => (buckets.get(k)?.length || 0) < maxGroupSize);
+      if (targetKey === undefined) {
+        maxKey += 1;
+        targetKey = maxKey;
+        sortedKeys.push(targetKey);
+        buckets.set(targetKey, []);
+      }
+      buckets.get(targetKey).push(c);
+    });
+  }
+
+  const nonEmptyKeys = [...buckets.keys()]
+    .filter(k => (buckets.get(k)?.length || 0) > 0)
+    .sort((a, b) => a - b);
+
+  const pools = nonEmptyKeys.map((k, idx) => ({
+    groupIndex: idx + 1,
+    originalGroupNo: k,
+    competitors: buckets.get(k)
+  }));
+
+  return { pools, usesManualGroups: true };
+}

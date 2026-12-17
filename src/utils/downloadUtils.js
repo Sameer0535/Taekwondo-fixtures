@@ -874,3 +874,414 @@ export async function exportAllBracketsPdf({
   downloadBlob(doc.output('blob'), filename, 'application/pdf');
   return { pageCount, divisionCount: entries.length, filename };
 }
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildMedalRowsForDivision(divStat) {
+  const podium = divStat?.podium || {};
+  return [
+    {
+      place: '1st Place',
+      medal: 'GOLD',
+      accentHex: '#b45309',
+      badgeBg: '#fef3c7',
+      dotRgb: [217, 119, 6],
+      athlete: podium.first?.name || 'Pending',
+      club: podium.first?.club || '—',
+      country: podium.first?.country && podium.first.country !== 'none' ? podium.first.country : '—',
+      isAssigned: Boolean(podium.first?.name)
+    },
+    {
+      place: '2nd Place',
+      medal: 'SILVER',
+      accentHex: '#475569',
+      badgeBg: '#f1f5f9',
+      dotRgb: [100, 116, 139],
+      athlete: podium.second?.name || 'Pending',
+      club: podium.second?.club || '—',
+      country: podium.second?.country && podium.second.country !== 'none' ? podium.second.country : '—',
+      isAssigned: Boolean(podium.second?.name)
+    },
+    {
+      place: '3rd Place',
+      medal: 'BRONZE',
+      accentHex: '#9a3412',
+      badgeBg: '#ffedd5',
+      dotRgb: [194, 65, 12],
+      athlete: podium.bronze1?.name || '—',
+      club: podium.bronze1?.club || '—',
+      country: podium.bronze1?.country && podium.bronze1.country !== 'none' ? podium.bronze1.country : '—',
+      isAssigned: Boolean(podium.bronze1?.name)
+    },
+    {
+      place: '3rd Place',
+      medal: 'BRONZE',
+      accentHex: '#9a3412',
+      badgeBg: '#ffedd5',
+      dotRgb: [194, 65, 12],
+      athlete: podium.bronze2?.name || '—',
+      club: podium.bronze2?.club || '—',
+      country: podium.bronze2?.country && podium.bronze2.country !== 'none' ? podium.bronze2.country : '—',
+      isAssigned: Boolean(podium.bronze2?.name)
+    }
+  ];
+}
+
+/**
+ * Builds a clean white-background A4 Portrait formal Podium Standings PDF
+ * grouped category-wise (always including 1st Gold, 2nd Silver, 3rd Bronze A & B).
+ */
+export async function buildResultsPdfDoc({
+  divisionStatsList = [],
+  tournamentTitle = 'Official Tournament Medal Standings',
+  filterSummary = 'All Divisions',
+  logoSrc = null
+}) {
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true
+  });
+
+  const list = Array.isArray(divisionStatsList) ? divisionStatsList : [];
+  if (list.length === 0) {
+    return { doc, pageCount: 0, divisionCount: 0 };
+  }
+
+  const logoInfo = await loadImageAsDataUrl(logoSrc);
+  const PAGE_W = 210;
+  const PAGE_H = 297;
+  const MARGIN_X = 14;
+  const CONTENT_W = PAGE_W - MARGIN_X * 2; // 182 mm
+  const FOOTER_Y = PAGE_H - 12;
+  const dateText = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+  const drawPageHeader = (isFirstPage) => {
+    doc.setFillColor(255, 255, 255);
+    doc.rect(0, 0, PAGE_W, PAGE_H, 'F');
+
+    let y = 14;
+    if (logoInfo) {
+      const logoH = isFirstPage ? 12 : 9;
+      const logoW = Math.min(42, logoH * logoInfo.ratio);
+      doc.addImage(logoInfo.dataUrl, 'PNG', PAGE_W - MARGIN_X - logoW, 10, logoW, logoH);
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isFirstPage ? 15 : 11);
+    doc.setTextColor(15, 23, 42);
+    const titleMaxW = logoInfo ? CONTENT_W - 46 : CONTENT_W;
+    doc.text(fitPdfText(doc, tournamentTitle || 'Official Tournament Medal Standings', titleMaxW), MARGIN_X, y);
+    y += isFirstPage ? 5.5 : 4.5;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    const subLine = isFirstPage
+      ? `Podium Results Report • ${filterSummary} • ${list.length} ${list.length === 1 ? 'Category' : 'Categories'} • ${dateText}`
+      : `Podium Results Report (Continued) • ${filterSummary}`;
+    doc.text(fitPdfText(doc, subLine, titleMaxW), MARGIN_X, y);
+    y += 4;
+
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.45);
+    doc.line(MARGIN_X, y, PAGE_W - MARGIN_X, y);
+    return y + 6;
+  };
+
+  let curY = drawPageHeader(true);
+
+  list.forEach((divStat) => {
+    const medalRows = buildMedalRowsForDivision(divStat);
+    const catTitle = String(divStat.name || 'Category');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    const titleLines = doc.splitTextToSize(catTitle, CONTENT_W - 58);
+    const hdrH = Math.max(8.5, titleLines.length * 4.4 + 4);
+    const rowHeaderH = 6.2;
+    const rowH = 7.4;
+    const blockH = hdrH + rowHeaderH + medalRows.length * rowH + 6;
+
+    if (curY + blockH > FOOTER_Y - 3) {
+      doc.addPage();
+      curY = drawPageHeader(false);
+    }
+
+    // Category Card Header (Light Slate)
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.3);
+    doc.rect(MARGIN_X, curY, CONTENT_W, hdrH, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.8);
+    doc.setTextColor(15, 23, 42);
+    titleLines.forEach((line, li) => {
+      doc.text(line, MARGIN_X + 3, curY + 5.2 + li * 4.3);
+    });
+
+    const metaParts = [
+      divStat.categoryType || 'Regular',
+      divStat.courtNo && divStat.courtNo !== 'Unassigned' ? `Court ${divStat.courtNo}` : null,
+      divStat.status || 'Pending'
+    ].filter(Boolean);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(71, 85, 105);
+    doc.text(metaParts.join(' • '), PAGE_W - MARGIN_X - 3, curY + 5.2, { align: 'right' });
+
+    curY += hdrH;
+
+    // Column Headers
+    const col1W = 36; // Standing / Medal
+    const col2W = 74; // Athlete
+    const col3W = 52; // Club / Academy
+    const col4W = CONTENT_W - col1W - col2W - col3W; // Country (20 mm)
+
+    doc.setFillColor(248, 250, 252);
+    doc.rect(MARGIN_X, curY, CONTENT_W, rowHeaderH, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.4);
+    doc.setTextColor(100, 116, 139);
+    doc.text('STANDING', MARGIN_X + 3, curY + 4.3);
+    doc.text('ATHLETE', MARGIN_X + col1W + 2, curY + 4.3);
+    doc.text('ACADEMY / TEAM', MARGIN_X + col1W + col2W + 2, curY + 4.3);
+    doc.text('NOC', MARGIN_X + col1W + col2W + col3W + col4W / 2, curY + 4.3, { align: 'center' });
+    curY += rowHeaderH;
+
+    // 4 Medal Rows (1st Gold, 2nd Silver, 3rd Bronze A, 3rd Bronze B)
+    medalRows.forEach((row) => {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.25);
+      doc.rect(MARGIN_X, curY, CONTENT_W, rowH, 'FD');
+
+      // Vertical dividers
+      doc.line(MARGIN_X + col1W, curY, MARGIN_X + col1W, curY + rowH);
+      doc.line(MARGIN_X + col1W + col2W, curY, MARGIN_X + col1W + col2W, curY + rowH);
+      doc.line(MARGIN_X + col1W + col2W + col3W, curY, MARGIN_X + col1W + col2W + col3W, curY + rowH);
+
+      // Medal dot + rank label
+      const [dr, dg, db] = row.dotRgb;
+      doc.setFillColor(dr, dg, db);
+      doc.circle(MARGIN_X + 4.5, curY + rowH / 2, 1.5, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(30, 41, 59);
+      doc.text(`${row.place} (${row.medal})`, MARGIN_X + 8, curY + rowH * 0.63);
+
+      // Athlete Name
+      doc.setFont('helvetica', row.isAssigned ? 'bold' : 'normal');
+      doc.setFontSize(8.6);
+      doc.setTextColor(row.isAssigned ? 15 : 148, row.isAssigned ? 23 : 163, row.isAssigned ? 42 : 184);
+      doc.text(fitPdfText(doc, row.athlete, col2W - 4), MARGIN_X + col1W + 2, curY + rowH * 0.63);
+
+      // Club / Academy
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(71, 85, 105);
+      doc.text(fitPdfText(doc, row.club, col3W - 4), MARGIN_X + col1W + col2W + 2, curY + rowH * 0.63);
+
+      // Country / NOC
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(51, 65, 85);
+      doc.text(fitPdfText(doc, row.country, col4W - 3), MARGIN_X + col1W + col2W + col3W + col4W / 2, curY + rowH * 0.63, { align: 'center' });
+
+      curY += rowH;
+    });
+
+    curY += 5.5;
+  });
+
+  // Add page numbers & clean footer across all pages
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.line(MARGIN_X, PAGE_H - 11, PAGE_W - MARGIN_X, PAGE_H - 11);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Kyorix Tournament Manager • Official Championship Standings', MARGIN_X, PAGE_H - 6.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Page ${p} of ${totalPages}`, PAGE_W - MARGIN_X, PAGE_H - 6.5, { align: 'right' });
+  }
+
+  return { doc, pageCount: totalPages, divisionCount: list.length };
+}
+
+/**
+ * Downloads clean category-wise Podium Standings as a PDF file.
+ */
+export async function exportResultsPdf({
+  divisionStatsList = [],
+  tournamentTitle = 'Official Tournament Medal Standings',
+  filterSummary = 'All Divisions',
+  filenameLabel = 'podium_results',
+  logoSrc = null
+}) {
+  const { doc, pageCount, divisionCount } = await buildResultsPdfDoc({
+    divisionStatsList,
+    tournamentTitle,
+    filterSummary,
+    logoSrc
+  });
+  if (pageCount === 0) return { pageCount: 0, divisionCount: 0 };
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const filename = `${sanitizeFilename(filenameLabel, 'podium_results')}_${dateTag}.pdf`;
+  downloadBlob(doc.output('blob'), filename, 'application/pdf');
+  return { pageCount, divisionCount, filename };
+}
+
+/**
+ * Builds clean Microsoft Word (.doc) compatible HTML with crisp white paper styling
+ * and category-wise medal tables (1st Gold, 2nd Silver, 3rd Bronze A & B).
+ */
+export function buildResultsWordHtml({
+  divisionStatsList = [],
+  tournamentTitle = 'Official Tournament Medal Standings',
+  filterSummary = 'All Divisions',
+  logoDataUrl = null
+}) {
+  const list = Array.isArray(divisionStatsList) ? divisionStatsList : [];
+  const dateText = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+  const categoryBlocks = list.map((divStat, idx) => {
+    const medalRows = buildMedalRowsForDivision(divStat);
+    const metaParts = [
+      divStat.categoryType || 'Regular',
+      divStat.event || 'Kyorugi',
+      divStat.courtNo && divStat.courtNo !== 'Unassigned' ? `Court ${divStat.courtNo}` : null,
+      `${divStat.competitorsCount || 0} Athletes`,
+      divStat.status || 'Pending'
+    ].filter(Boolean);
+
+    const rowsHtml = medalRows.map(row => `
+      <tr>
+        <td style="width:24%;padding:7px 10px;border:1px solid #cbd5e1;background:#ffffff;font-weight:bold;color:${row.accentHex};">
+          <span style="display:inline-block;padding:2px 6px;border-radius:4px;background:${row.badgeBg};font-size:9pt;">${escapeHtml(row.place)} (${escapeHtml(row.medal)})</span>
+        </td>
+        <td style="width:36%;padding:7px 10px;border:1px solid #cbd5e1;background:#ffffff;font-weight:${row.isAssigned ? 'bold' : 'normal'};color:${row.isAssigned ? '#0f172a' : '#94a3b8'};">
+          ${escapeHtml(row.athlete)}
+        </td>
+        <td style="width:28%;padding:7px 10px;border:1px solid #cbd5e1;background:#ffffff;color:#475569;">
+          ${escapeHtml(row.club)}
+        </td>
+        <td style="width:12%;padding:7px 10px;border:1px solid #cbd5e1;background:#ffffff;text-align:center;font-weight:bold;color:#334155;">
+          ${escapeHtml(row.country)}
+        </td>
+      </tr>
+    `).join('');
+
+    return `
+      <div style="page-break-inside:avoid;break-inside:avoid;margin-bottom:16pt;border:1px solid #cbd5e1;background:#ffffff;">
+        <table style="width:100%;border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:10pt;">
+          <thead>
+            <tr>
+              <th colspan="4" style="text-align:left;padding:8px 10px;background:#f1f5f9;border-bottom:1.5px solid #94a3b8;color:#0f172a;">
+                <div style="font-size:11pt;font-weight:bold;color:#0f172a;">${idx + 1}. ${escapeHtml(divStat.name || 'Category')}</div>
+                <div style="font-size:8.5pt;font-weight:normal;color:#475569;margin-top:2px;">${escapeHtml(metaParts.join(' • '))}</div>
+              </th>
+            </tr>
+            <tr style="background:#f8fafc;color:#475569;font-size:8.5pt;text-transform:uppercase;">
+              <th style="text-align:left;padding:5px 10px;border:1px solid #cbd5e1;">Standing</th>
+              <th style="text-align:left;padding:5px 10px;border:1px solid #cbd5e1;">Athlete</th>
+              <th style="text-align:left;padding:5px 10px;border:1px solid #cbd5e1;">Academy / Team</th>
+              <th style="text-align:center;padding:5px 10px;border:1px solid #cbd5e1;">NOC</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }).join('\n');
+
+  const logoBlock = logoDataUrl
+    ? `<img src="${logoDataUrl}" alt="Kyorix" style="height:44px;width:auto;" />`
+    : `<div style="font-weight:bold;font-size:11pt;color:#1d4ed8;letter-spacing:1px;">KYORIX SPORT TECHNOLOGY</div>`;
+
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(tournamentTitle)}</title>
+<!--[if gte mso 9]>
+<xml>
+  <w:WordDocument>
+    <w:View>Print</w:View>
+    <w:Zoom>100</w:Zoom>
+    <w:DoNotOptimizeForBrowser/>
+  </w:WordDocument>
+</xml>
+<![endif]-->
+<style>
+  @page { size: A4 portrait; margin: 14mm 14mm 14mm 14mm; }
+  body { font-family: Calibri, Arial, sans-serif; color: #0f172a; background: #ffffff; margin: 0; padding: 0; }
+</style>
+</head>
+<body>
+  <table style="width:100%;border-collapse:collapse;border-bottom:2px solid #0f172a;margin-bottom:14pt;">
+    <tr>
+      <td style="padding:0 0 8pt 0;vertical-align:bottom;">
+        <div style="font-size:16pt;font-weight:bold;color:#0f172a;">${escapeHtml(tournamentTitle)}</div>
+        <div style="font-size:9.5pt;color:#475569;margin-top:3pt;">
+          Official Category-Wise Podium Standings • ${escapeHtml(filterSummary)} • ${list.length} ${list.length === 1 ? 'Category' : 'Categories'} • ${escapeHtml(dateText)}
+        </div>
+      </td>
+      <td style="text-align:right;padding:0 0 8pt 0;vertical-align:middle;">
+        ${logoBlock}
+      </td>
+    </tr>
+  </table>
+  ${categoryBlocks || '<p style="color:#64748b;">No categories match the selected filters.</p>'}
+  <div style="margin-top:12pt;border-top:1px solid #cbd5e1;padding-top:6pt;font-size:8.5pt;color:#64748b;text-align:center;">
+    Kyorix Tournament Manager • Official Championship Results
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Downloads clean category-wise Podium Standings as a Word (.doc) document.
+ */
+export async function exportResultsWord({
+  divisionStatsList = [],
+  tournamentTitle = 'Official Tournament Medal Standings',
+  filterSummary = 'All Divisions',
+  filenameLabel = 'podium_results',
+  logoSrc = null
+}) {
+  const list = Array.isArray(divisionStatsList) ? divisionStatsList : [];
+  if (list.length === 0) return { divisionCount: 0 };
+
+  const logoInfo = await loadImageAsDataUrl(logoSrc);
+  const html = buildResultsWordHtml({
+    divisionStatsList: list,
+    tournamentTitle,
+    filterSummary,
+    logoDataUrl: logoInfo?.dataUrl || null
+  });
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const filename = `${sanitizeFilename(filenameLabel, 'podium_results')}_${dateTag}.doc`;
+  downloadBlob(`\uFEFF${html}`, filename, 'application/msword;charset=utf-8');
+  return { divisionCount: list.length, filename };
+}

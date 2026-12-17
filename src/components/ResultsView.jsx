@@ -1,9 +1,9 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import BracketView from './BracketView';
 import kyorixLogo from '../assets/kyorix-logo.png';
 import { nocToIso } from '../utils/countries';
-import { EVENT_TYPES } from '../data/tournamentCategories';
-import { exportResultsCsv } from '../utils/downloadUtils';
+import { EVENT_TYPES, AGE_ORDER_MAP } from '../data/tournamentCategories';
+import { exportResultsCsv, exportResultsPdf, exportResultsWord } from '../utils/downloadUtils';
 
 // Clean SVG Icons
 const TrophyIcon = () => (
@@ -31,12 +31,47 @@ const CourtIcon = () => (
   </svg>
 );
 
+const KyorixSeriesEmblem = () => (
+  <svg width="32" height="32" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+    <polygon points="24,3 41,11 45,27 33,43 15,43 3,27 7,11" fill="#17153b" stroke="#f5c451" strokeWidth="2.4" />
+    <path d="M16 32 L26 21 L20 14 L24 10 L35 20 L27 28 L33 34 L29 37 L23 31 L19 35 Z" fill="#f5c451" />
+    <circle cx="31" cy="12" r="3" fill="#f43f5e" />
+  </svg>
+);
+
+const OctagonKickEmblem = () => (
+  <svg width="28" height="28" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+    <path d="M9 26 L19 16 L14 11 L17 8 L26 16 L20 22 L25 27 L22 30 L17 25 L12 29 Z" fill="currentColor" opacity="0.92" />
+    <circle cx="24" cy="9.5" r="2.5" fill="currentColor" />
+  </svg>
+);
+
+const PodiumKickerSilhouettes = () => (
+  <div className="kyorix-podium-silhouette" aria-hidden="true">
+    <svg width="150" height="72" viewBox="0 0 180 90" fill="none">
+      <path d="M18 88 L42 54 L35 34 L54 22 L66 36 L108 16 L114 23 L72 48 L78 88 L64 88 L59 57 L32 88 Z" fill="rgba(245, 196, 81, 0.35)" />
+      <circle cx="52" cy="15" r="7" fill="rgba(245, 196, 81, 0.45)" />
+    </svg>
+    <svg width="150" height="72" viewBox="0 0 180 90" fill="none">
+      <path d="M162 88 L138 54 L145 34 L126 22 L114 36 L72 16 L66 23 L108 48 L102 88 L116 88 L121 57 L148 88 Z" fill="rgba(244, 63, 94, 0.28)" />
+      <circle cx="128" cy="15" r="7" fill="rgba(244, 63, 94, 0.36)" />
+    </svg>
+  </div>
+);
+
 function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, totalCourts = 4, setBrackets }) {
   const [selectedCourt, setSelectedCourt] = useState('all');
   const [selectedDivisionId, setSelectedDivisionId] = useState('');
   const [viewMode, setViewMode] = useState('bracket'); // 'bracket' | 'podium'
   const [selectedTier, setSelectedTier] = useState('all'); // 'all' | 'Regular' | 'Freshers'
   const [selectedEvent, setSelectedEvent] = useState('all'); // 'all' | Event Name
+  const [selectedSubCategory, setSelectedSubCategory] = useState('all');
+  const [selectedAgeCategory, setSelectedAgeCategory] = useState('all');
+  const [selectedGender, setSelectedGender] = useState('all');
+  const [selectedStatus, setSelectedStatus] = useState('all');
+  const [eventHeadline, setEventHeadline] = useState('KYORIX TAEKWONDO CHAMPIONSHIP');
+  const [eventVenueLine, setEventVenueLine] = useState('Official Championship Series • Standings');
+  const [exportBusy, setExportBusy] = useState(null); // null | 'pdf' | 'word' | 'divPdf' | 'divWord'
 
   // 1. Gather all divisions with their brackets, court assignments, and calculate completion statistics
   const allDivisionStats = useMemo(() => {
@@ -112,6 +147,10 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
         name: division.name,
         event: division.event || 'Kyorugi',
         categoryType: division.categoryType || 'Regular',
+        subCategory: division.subCategory || 'Individual',
+        ageCategory: division.ageCategory || 'Senior',
+        gender: division.gender || 'Male',
+        weightClass: division.weightClass || '',
         competitorsCount: division.competitors?.length || 0,
         status,
         courtNo,
@@ -125,24 +164,190 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
     return list;
   }, [divisions, brackets, divisionCourts]);
 
-  // 2. Filter division stats according to selected court
-  const filteredDivisionStats = useMemo(() => {
-    let list = allDivisionStats;
-    if (selectedCourt !== 'all') {
-      if (selectedCourt === 'unassigned') {
-        list = list.filter(d => d.courtNo === 'Unassigned');
-      } else {
-        list = list.filter(d => String(d.courtNo) === String(selectedCourt));
+  // 2. Cascading filter scopes matching Divisions & Brackets tabs
+  const baseScopedStats = useMemo(() => {
+    return allDivisionStats.filter(d => {
+      if (selectedCourt !== 'all') {
+        if (selectedCourt === 'unassigned') {
+          if (d.courtNo !== 'Unassigned') return false;
+        } else if (String(d.courtNo) !== String(selectedCourt)) {
+          return false;
+        }
       }
+      if (selectedTier !== 'all' && (d.categoryType || 'Regular') !== selectedTier) return false;
+      if (selectedEvent !== 'all' && (d.event || 'Kyorugi') !== selectedEvent) return false;
+      if (selectedStatus !== 'all' && d.status !== selectedStatus) return false;
+      return true;
+    });
+  }, [allDivisionStats, selectedCourt, selectedTier, selectedEvent, selectedStatus]);
+
+  const availableSubCategories = useMemo(() => {
+    const counts = {};
+    baseScopedStats.forEach(d => {
+      const k = d.subCategory || 'Individual';
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    return Object.entries(counts)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, count }));
+  }, [baseScopedStats]);
+
+  const activeSubCategory = (selectedSubCategory === 'all' || availableSubCategories.some(s => s.value === selectedSubCategory))
+    ? selectedSubCategory
+    : 'all';
+
+  const subCatScopedStats = useMemo(() => {
+    if (activeSubCategory === 'all') return baseScopedStats;
+    return baseScopedStats.filter(d => (d.subCategory || 'Individual') === activeSubCategory);
+  }, [baseScopedStats, activeSubCategory]);
+
+  const availableAgeDivisions = useMemo(() => {
+    const counts = {};
+    subCatScopedStats.forEach(d => {
+      const k = d.ageCategory || 'Senior';
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    return Object.entries(counts)
+      .sort((a, b) => {
+        const oa = AGE_ORDER_MAP[a[0]] ?? 99;
+        const ob = AGE_ORDER_MAP[b[0]] ?? 99;
+        if (oa !== ob) return oa - ob;
+        return a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: 'base' });
+      })
+      .map(([value, count]) => ({ value, count }));
+  }, [subCatScopedStats]);
+
+  const activeAgeCategory = (selectedAgeCategory === 'all' || availableAgeDivisions.some(a => a.value === selectedAgeCategory))
+    ? selectedAgeCategory
+    : 'all';
+
+  const ageScopedStats = useMemo(() => {
+    if (activeAgeCategory === 'all') return subCatScopedStats;
+    return subCatScopedStats.filter(d => (d.ageCategory || 'Senior') === activeAgeCategory);
+  }, [subCatScopedStats, activeAgeCategory]);
+
+  const availableGenders = useMemo(() => {
+    const counts = {};
+    ageScopedStats.forEach(d => {
+      const k = d.gender || 'Male';
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    const order = ['Male', 'Female', 'Mix Pair', 'Male Team', 'Female Team', 'Senior Boys', 'Senior Girls', 'Mix Gender'];
+    return Object.entries(counts)
+      .sort((a, b) => {
+        const ia = order.indexOf(a[0]);
+        const ib = order.indexOf(b[0]);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a[0].localeCompare(b[0]);
+      })
+      .map(([value, count]) => ({ value, count }));
+  }, [ageScopedStats]);
+
+  const activeGender = (selectedGender === 'all' || availableGenders.some(g => g.value === selectedGender))
+    ? selectedGender
+    : 'all';
+
+  const filteredDivisionStats = useMemo(() => {
+    return ageScopedStats
+      .filter(d => activeGender === 'all' || (d.gender || 'Male') === activeGender)
+      .sort((a, b) => {
+        const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
+        if (tierCmp !== 0) return tierCmp;
+        const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
+        if (evCmp !== 0) return evCmp;
+        const subCmp = (a.subCategory || 'Individual').localeCompare(b.subCategory || 'Individual');
+        if (subCmp !== 0) return subCmp;
+        const ageA = AGE_ORDER_MAP[a.ageCategory] ?? 99;
+        const ageB = AGE_ORDER_MAP[b.ageCategory] ?? 99;
+        if (ageA !== ageB) return ageA - ageB;
+        return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
+      });
+  }, [ageScopedStats, activeGender]);
+
+  const hasActiveFilters = (
+    selectedCourt !== 'all' ||
+    selectedTier !== 'all' ||
+    selectedEvent !== 'all' ||
+    activeSubCategory !== 'all' ||
+    activeAgeCategory !== 'all' ||
+    activeGender !== 'all' ||
+    selectedStatus !== 'all'
+  );
+
+  const resetAllFilters = () => {
+    setSelectedCourt('all');
+    setSelectedTier('all');
+    setSelectedEvent('all');
+    setSelectedSubCategory('all');
+    setSelectedAgeCategory('all');
+    setSelectedGender('all');
+    setSelectedStatus('all');
+  };
+
+  const activeFilterSummary = useMemo(() => {
+    const parts = [];
+    if (selectedCourt === 'unassigned') parts.push('Court: Unassigned');
+    else if (selectedCourt !== 'all') parts.push(`Court ${selectedCourt}`);
+    if (selectedTier !== 'all') parts.push(`Tier: ${selectedTier}`);
+    if (selectedEvent !== 'all') parts.push(`Event: ${selectedEvent}`);
+    if (activeSubCategory !== 'all') parts.push(`Category: ${activeSubCategory}`);
+    if (activeAgeCategory !== 'all') parts.push(`Division: ${activeAgeCategory}`);
+    if (activeGender !== 'all') parts.push(`Gender: ${activeGender}`);
+    if (selectedStatus !== 'all') parts.push(`Status: ${selectedStatus}`);
+    return parts.length > 0 ? parts.join(' • ') : 'All Divisions';
+  }, [selectedCourt, selectedTier, selectedEvent, activeSubCategory, activeAgeCategory, activeGender, selectedStatus]);
+
+  const exportFileStem = useMemo(() => {
+    const parts = ['podium_results'];
+    if (selectedCourt !== 'all') parts.push(selectedCourt === 'unassigned' ? 'unassigned' : `court_${selectedCourt}`);
+    if (selectedTier !== 'all') parts.push(selectedTier);
+    if (selectedEvent !== 'all') parts.push(selectedEvent);
+    if (activeSubCategory !== 'all') parts.push(activeSubCategory);
+    if (activeAgeCategory !== 'all') parts.push(activeAgeCategory);
+    if (activeGender !== 'all') parts.push(activeGender);
+    if (selectedStatus !== 'all') parts.push(selectedStatus);
+    return parts.join('_');
+  }, [selectedCourt, selectedTier, selectedEvent, activeSubCategory, activeAgeCategory, activeGender, selectedStatus]);
+
+  const handleDownloadResultsPdf = async (list, stem, key) => {
+    if (!list || list.length === 0 || exportBusy) return;
+    setExportBusy(key);
+    try {
+      await exportResultsPdf({
+        divisionStatsList: list,
+        tournamentTitle: eventHeadline || 'Official Tournament Medal Standings',
+        filterSummary: list.length === 1 ? list[0].name : activeFilterSummary,
+        filenameLabel: stem,
+        logoSrc: kyorixLogo
+      });
+    } catch (err) {
+      console.error('Failed to export results PDF:', err);
+      alert('Failed to generate Results PDF. Please try again.');
+    } finally {
+      setExportBusy(null);
     }
-    if (selectedTier !== 'all') {
-      list = list.filter(d => (d.categoryType || 'Regular') === selectedTier);
+  };
+
+  const handleDownloadResultsWord = async (list, stem, key) => {
+    if (!list || list.length === 0 || exportBusy) return;
+    setExportBusy(key);
+    try {
+      await exportResultsWord({
+        divisionStatsList: list,
+        tournamentTitle: eventHeadline || 'Official Tournament Medal Standings',
+        filterSummary: list.length === 1 ? list[0].name : activeFilterSummary,
+        filenameLabel: stem,
+        logoSrc: kyorixLogo
+      });
+    } catch (err) {
+      console.error('Failed to export results Word:', err);
+      alert('Failed to generate Results Word document. Please try again.');
+    } finally {
+      setExportBusy(null);
     }
-    if (selectedEvent !== 'all') {
-      list = list.filter(d => (d.event || 'Kyorugi') === selectedEvent);
-    }
-    return list;
-  }, [allDivisionStats, selectedCourt, selectedTier, selectedEvent]);
+  };
 
   // Auto-select first division if current selection is invalid for filtered list
   useEffect(() => {
@@ -270,6 +475,26 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              onClick={() => handleDownloadResultsPdf(filteredDivisionStats, exportFileStem, 'pdf')}
+              disabled={filteredDivisionStats.length === 0 || !!exportBusy}
+              style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+              title="Download clean category-wise Podium Standings in PDF"
+            >
+              {exportBusy === 'pdf' ? 'Building PDF...' : `Export Results PDF (${filteredDivisionStats.length})`}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => handleDownloadResultsWord(filteredDivisionStats, exportFileStem, 'word')}
+              disabled={filteredDivisionStats.length === 0 || !!exportBusy}
+              style={{ borderColor: '#0284c7', color: '#0369a1', backgroundColor: '#f0f9ff' }}
+              title="Download clean category-wise Podium Standings as Word (.doc)"
+            >
+              {exportBusy === 'word' ? 'Building Word...' : `Export Results Word (${filteredDivisionStats.length})`}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
               onClick={() => exportResultsCsv(
                 filteredDivisionStats,
                 selectedCourt === 'all' ? 'tournament_results' : `court_${selectedCourt}_results`
@@ -277,7 +502,7 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
               disabled={filteredDivisionStats.length === 0}
               title="Download medal standings and match progress as CSV (Excel compatible)"
             >
-              Export Results CSV
+              Export CSV
             </button>
           </div>
 
@@ -330,6 +555,93 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Category, Division, Gender & Status Dropdown Filters (matching Divisions & Brackets) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap', width: '100%', paddingTop: '0.55rem', borderTop: '1px solid var(--border-color)', marginTop: '0.55rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Category:</span>
+            <select
+              className="form-control"
+              style={{ width: 'auto', minWidth: '145px', fontSize: '0.82rem', padding: '0.28rem 0.55rem' }}
+              value={activeSubCategory}
+              onChange={(e) => {
+                setSelectedSubCategory(e.target.value);
+                setSelectedAgeCategory('all');
+                setSelectedGender('all');
+              }}
+            >
+              <option value="all">All Categories ({baseScopedStats.length})</option>
+              {availableSubCategories.map(item => (
+                <option key={item.value} value={item.value}>
+                  {item.value} ({item.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Division:</span>
+            <select
+              className="form-control"
+              style={{ width: 'auto', minWidth: '150px', fontSize: '0.82rem', padding: '0.28rem 0.55rem' }}
+              value={activeAgeCategory}
+              onChange={(e) => {
+                setSelectedAgeCategory(e.target.value);
+                setSelectedGender('all');
+              }}
+            >
+              <option value="all">All Divisions ({subCatScopedStats.length})</option>
+              {availableAgeDivisions.map(item => (
+                <option key={item.value} value={item.value}>
+                  {item.value} ({item.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Gender:</span>
+            <select
+              className="form-control"
+              style={{ width: 'auto', minWidth: '130px', fontSize: '0.82rem', padding: '0.28rem 0.55rem' }}
+              value={activeGender}
+              onChange={(e) => setSelectedGender(e.target.value)}
+            >
+              <option value="all">All Genders ({ageScopedStats.length})</option>
+              {availableGenders.map(item => (
+                <option key={item.value} value={item.value}>
+                  {item.value} ({item.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Status:</span>
+            <select
+              className="form-control"
+              style={{ width: 'auto', minWidth: '125px', fontSize: '0.82rem', padding: '0.28rem 0.55rem' }}
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+            >
+              <option value="all">All Status</option>
+              <option value="Completed">Completed</option>
+              <option value="In Progress">In Progress</option>
+              <option value="Not Started">Not Started</option>
+            </select>
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={resetAllFilters}
+              style={{ marginLeft: 'auto', fontSize: '0.78rem' }}
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -519,7 +831,7 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
               )}
 
               {selectedDivision && viewMode === 'podium' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                   <div className="print-only-header">
                     <div className="print-header-category">
                       <h2 style={{ margin: 0, fontSize: '1.45rem', color: 'var(--primary)', fontWeight: 'bold' }}>
@@ -531,209 +843,207 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
                     </div>
                   </div>
 
-                  <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => exportResultsCsv([selectedDivision], selectedDivision.name)}
-                    >
-                      Download Division CSV
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => window.print()}
-                    >
-                      Print / Save PDF
-                    </button>
+                  {/* Toolbar & Editable Event Display Header for Podium View */}
+                  <div
+                    className="no-print"
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
+                      padding: '0.65rem 0.9rem',
+                      backgroundColor: '#f8fafc',
+                      border: '1px solid var(--border-color)',
+                      borderRadius: '10px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', flex: 1 }}>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={eventHeadline}
+                        onChange={(e) => setEventHeadline(e.target.value)}
+                        placeholder="Championship Title"
+                        aria-label="Championship Title"
+                        style={{ maxWidth: '240px', fontSize: '0.8rem', padding: '0.28rem 0.55rem', fontWeight: 600 }}
+                      />
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={eventVenueLine}
+                        onChange={(e) => setEventVenueLine(e.target.value)}
+                        placeholder="Date / Venue Subtitle"
+                        aria-label="Date or Venue Subtitle"
+                        style={{ maxWidth: '230px', fontSize: '0.8rem', padding: '0.28rem 0.55rem' }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleDownloadResultsPdf([selectedDivision], `${selectedDivision.name}_podium`, 'divPdf')}
+                        disabled={!!exportBusy}
+                        style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+                      >
+                        {exportBusy === 'divPdf' ? 'PDF...' : 'Division PDF'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleDownloadResultsWord([selectedDivision], `${selectedDivision.name}_podium`, 'divWord')}
+                        disabled={!!exportBusy}
+                        style={{ borderColor: '#0284c7', color: '#0369a1', backgroundColor: '#f0f9ff' }}
+                      >
+                        {exportBusy === 'divWord' ? 'Word...' : 'Division Word (.doc)'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => exportResultsCsv([selectedDivision], selectedDivision.name)}
+                      >
+                        Division CSV
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => window.print()}
+                      >
+                        Print Formal
+                      </button>
+                    </div>
                   </div>
                   
-                  {/* Medal Podium Section */}
+                  {/* 1. SCREEN-ONLY Kyorix Championship Podium Stage (Dark Midnight-Indigo/Crimson + Gold with 2 Bronze Standings) */}
                   {selectedDivision.podium ? (
-                    <div>
-                      <h3 style={{ fontSize: '1rem', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem', display: 'flex', alignItems: 'center' }}>
-                        <MedalIcon /> Medal Podium Standings
-                      </h3>
-                      
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                        
-                        {/* 1st Place (Gold) */}
-                        {selectedDivision.podium.first && (
-                          <div style={{ 
-                            display: 'flex', 
-                            alignItems: 'center', 
-                            padding: '0.85rem 1.25rem', 
-                            borderRadius: '8px', 
-                            border: '1.5px solid #eab308', 
-                            background: 'linear-gradient(90deg, rgba(234, 179, 8, 0.12) 0%, rgba(255, 255, 255, 0) 100%)',
-                            position: 'relative'
-                          }}>
-                            <div style={{ 
-                              width: '36px', 
-                              height: '36px', 
-                              borderRadius: '50%', 
-                              backgroundColor: '#eab308', 
-                              display: 'flex', 
-                              alignItems: 'center', 
-                              justifyContent: 'center', 
-                              color: 'white', 
-                              fontWeight: 'bold', 
-                              fontSize: '1rem', 
-                              marginRight: '1rem',
-                              boxShadow: '0 2px 4px rgba(234, 179, 8, 0.3)'
-                            }}>
-                              1st
-                            </div>
-                            <div style={{ flex: 1 }}>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', alignItems: 'center' }}>
-                                {selectedDivision.podium.first.name}
-                                {renderFlag(selectedDivision.podium.first.country)}
-                              </div>
-                              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                                {selectedDivision.podium.first.club} • {selectedDivision.podium.first.rank || 'Competitor'}
-                              </div>
-                            </div>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#ca8a04', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                              GOLD MEDAL
-                            </div>
-                          </div>
-                        )}
+                    <>
+                      <div className="kyorix-podium-stage no-print">
+                        <div className="kyorix-podium-beam-left" />
+                        <div className="kyorix-podium-beam-right" />
 
-                        {/* 2nd Place (Silver) */}
-                        {selectedDivision.podium.second && (
-                          <div style={{ 
-                            display: 'flex', 
-                            alignItems: 'center', 
-                            padding: '0.85rem 1.25rem', 
-                            borderRadius: '8px', 
-                            border: '1.5px solid #94a3b8', 
-                            background: 'linear-gradient(90deg, rgba(148, 163, 184, 0.12) 0%, rgba(255, 255, 255, 0) 100%)',
-                            position: 'relative'
-                          }}>
-                            <div style={{ 
-                              width: '36px', 
-                              height: '36px', 
-                              borderRadius: '50%', 
-                              backgroundColor: '#94a3b8', 
-                              display: 'flex', 
-                              alignItems: 'center', 
-                              justifyContent: 'center', 
-                              color: 'white', 
-                              fontWeight: 'bold', 
-                              fontSize: '1rem', 
-                              marginRight: '1rem',
-                              boxShadow: '0 2px 4px rgba(148, 163, 184, 0.3)'
-                            }}>
-                              2nd
-                            </div>
-                            <div style={{ flex: 1 }}>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', alignItems: 'center' }}>
-                                {selectedDivision.podium.second.name}
-                                {renderFlag(selectedDivision.podium.second.country)}
-                              </div>
-                              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                                {selectedDivision.podium.second.club} • {selectedDivision.podium.second.rank || 'Competitor'}
-                              </div>
-                            </div>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                              SILVER MEDAL
-                            </div>
+                        <div className="kyorix-podium-topbar">
+                          <div className="kyorix-podium-logo-badge">
+                            <img src={kyorixLogo} alt="Kyorix Sport Technology" />
                           </div>
-                        )}
-
-                        {/* 3rd Place A (Bronze) */}
-                        {selectedDivision.podium.bronze1 && (
-                          <div style={{ 
-                            display: 'flex', 
-                            alignItems: 'center', 
-                            padding: '0.85rem 1.25rem', 
-                            borderRadius: '8px', 
-                            border: '1.5px solid #d97706', 
-                            background: 'linear-gradient(90deg, rgba(217, 119, 6, 0.1) 0%, rgba(255, 255, 255, 0) 100%)',
-                            position: 'relative'
-                          }}>
-                            <div style={{ 
-                              width: '36px', 
-                              height: '36px', 
-                              borderRadius: '50%', 
-                              backgroundColor: '#d97706', 
-                              display: 'flex', 
-                              alignItems: 'center', 
-                              justifyContent: 'center', 
-                              color: 'white', 
-                              fontWeight: 'bold', 
-                              fontSize: '1rem', 
-                              marginRight: '1rem',
-                              boxShadow: '0 2px 4px rgba(217, 119, 6, 0.3)'
-                            }}>
-                              3rd
-                            </div>
-                            <div style={{ flex: 1 }}>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', alignItems: 'center' }}>
-                                {selectedDivision.podium.bronze1.name}
-                                {renderFlag(selectedDivision.podium.bronze1.country)}
+                          <div className="kyorix-podium-series-emblem">
+                            <div>
+                              <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#f5c451', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+                                KYORIX OFFICIAL
                               </div>
-                              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                                {selectedDivision.podium.bronze1.club} • {selectedDivision.podium.bronze1.rank || 'Competitor'}
+                              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                                MEDAL STANDINGS
                               </div>
                             </div>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#b45309', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                              BRONZE MEDAL
-                            </div>
+                            <KyorixSeriesEmblem />
                           </div>
-                        )}
+                        </div>
 
-                        {/* 3rd Place B (Bronze) */}
-                        {selectedDivision.podium.bronze2 && (
-                          <div style={{ 
-                            display: 'flex', 
-                            alignItems: 'center', 
-                            padding: '0.85rem 1.25rem', 
-                            borderRadius: '8px', 
-                            border: '1.5px solid #d97706', 
-                            background: 'linear-gradient(90deg, rgba(217, 119, 6, 0.1) 0%, rgba(255, 255, 255, 0) 100%)',
-                            position: 'relative'
-                          }}>
-                            <div style={{ 
-                              width: '36px', 
-                              height: '36px', 
-                              borderRadius: '50%', 
-                              backgroundColor: '#d97706', 
-                              display: 'flex', 
-                              alignItems: 'center', 
-                              justifyContent: 'center', 
-                              color: 'white', 
-                              fontWeight: 'bold', 
-                              fontSize: '1rem', 
-                              marginRight: '1rem',
-                              boxShadow: '0 2px 4px rgba(217, 119, 6, 0.3)'
-                            }}>
-                              3rd
-                            </div>
-                            <div style={{ flex: 1 }}>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', alignItems: 'center' }}>
-                                {selectedDivision.podium.bronze2.name}
-                                {renderFlag(selectedDivision.podium.bronze2.country)}
-                              </div>
-                              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                                {selectedDivision.podium.bronze2.club} • {selectedDivision.podium.bronze2.rank || 'Competitor'}
-                              </div>
-                            </div>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#b45309', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                              BRONZE MEDAL
-                            </div>
+                        <div className="kyorix-podium-hero">
+                          <div className="kyorix-podium-event-name">
+                            {eventHeadline || 'KYORIX TAEKWONDO CHAMPIONSHIP'}
                           </div>
-                        )}
+                          <div className="kyorix-podium-event-sub">
+                            {selectedDivision.event || 'Kyorugi'} • {selectedDivision.categoryType || 'Regular'} Tier
+                          </div>
 
+                          <div className="kyorix-podium-hairline" />
+
+                          <div className="kyorix-podium-division-headline">
+                            {selectedDivision.name}
+                          </div>
+
+                          <div className="kyorix-podium-meta">
+                            {eventVenueLine}
+                            {selectedDivision.courtNo !== 'Unassigned' ? `  |  Court ${selectedDivision.courtNo}` : ''}
+                            {`  |  ${selectedDivision.competitorsCount} Competitors`}
+                          </div>
+
+                          <div className="kyorix-podium-ribbon-wrap">
+                            <div className="kyorix-podium-ribbon-line" />
+                            <div className="kyorix-podium-ribbon">
+                              <span>RESULTS</span>
+                            </div>
+                            <div className="kyorix-podium-ribbon-line right" />
+                          </div>
+                        </div>
+
+                        <div className="kyorix-podium-bars">
+                          {[
+                            { key: 'gold', tierClass: 'kyorix-medal-gold', rank: '1ST', label: 'GOLD', comp: selectedDivision.podium.first, emptyText: 'Final Winner Pending' },
+                            { key: 'silver', tierClass: 'kyorix-medal-silver', rank: '2ND', label: 'SILVER', comp: selectedDivision.podium.second, emptyText: 'Runner-Up Pending' },
+                            { key: 'bronze1', tierClass: 'kyorix-medal-bronze', rank: '3RD', label: 'BRONZE', comp: selectedDivision.podium.bronze1, emptyText: '3rd Place (Semifinalist A)' },
+                            { key: 'bronze2', tierClass: 'kyorix-medal-bronze', rank: '3RD', label: 'BRONZE', comp: selectedDivision.podium.bronze2, emptyText: '3rd Place (Semifinalist B)' }
+                          ].map(slot => (
+                            <div key={slot.key} className={`kyorix-medal-row ${slot.tierClass}`}>
+                              <div className="kyorix-octagon-medal" title={`${slot.rank} • ${slot.label} MEDAL`}>
+                                <div className="kyorix-octagon-inner">
+                                  <OctagonKickEmblem />
+                                  <span style={{ fontSize: '0.68rem', fontWeight: 900, letterSpacing: '0.06em', lineHeight: 1 }}>
+                                    {slot.rank}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="kyorix-result-banner">
+                                <div className="kyorix-result-content">
+                                  <div className="kyorix-result-athlete" style={{ opacity: slot.comp?.name ? 1 : 0.48 }}>
+                                    <span>{slot.comp?.name || slot.emptyText}</span>
+                                    {slot.comp?.country && renderFlag(slot.comp.country)}
+                                  </div>
+                                  {slot.comp?.name && (
+                                    <div className="kyorix-result-club">
+                                      <span>{slot.comp.club || 'Independent'}</span>
+                                      {slot.comp.rank ? <span>• {slot.comp.rank}</span> : null}
+                                      <span style={{ fontWeight: 800, color: '#0f172a' }}>• {slot.label}</span>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <PodiumKickerSilhouettes />
                       </div>
-                    </div>
+
+                      {/* 2. FORMAL WHITE-PAPER PRINT-ONLY MEDAL STANDINGS TABLE */}
+                      <div className="podium-print-only">
+                        <h3 style={{ fontSize: '1rem', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.85rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.45rem', display: 'flex', alignItems: 'center' }}>
+                          <MedalIcon /> Official Medal Standings
+                        </h3>
+                        <table className="custom-table" style={{ fontSize: '0.9rem' }}>
+                          <thead>
+                            <tr>
+                              <th style={{ width: '18%' }}>Standing</th>
+                              <th style={{ width: '36%' }}>Athlete</th>
+                              <th style={{ width: '32%' }}>Academy / Team</th>
+                              <th style={{ width: '14%' }}>NOC</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {[
+                              { rank: '1st Place (Gold)', comp: selectedDivision.podium.first },
+                              { rank: '2nd Place (Silver)', comp: selectedDivision.podium.second },
+                              { rank: '3rd Place (Bronze)', comp: selectedDivision.podium.bronze1 },
+                              { rank: '3rd Place (Bronze)', comp: selectedDivision.podium.bronze2 }
+                            ].map((r, idx) => (
+                              <tr key={idx}>
+                                <td style={{ fontWeight: 'bold' }}>{r.rank}</td>
+                                <td style={{ fontWeight: r.comp?.name ? 'bold' : 'normal' }}>{r.comp?.name || '—'}</td>
+                                <td>{r.comp?.club || '—'}</td>
+                                <td>{r.comp?.country && r.comp.country !== 'none' ? r.comp.country : '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   ) : (
                     <div style={{ textAlign: 'center', padding: '3rem 1rem', backgroundColor: 'var(--bg-tertiary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                       <div style={{ fontSize: '1rem', fontWeight: 'bold', color: 'var(--text-main)', marginBottom: '0.4rem' }}>
                         Medal Standings Pending
                       </div>
                       <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                        Complete semifinal and final matches in the <strong>Updated Bracket</strong> to determine gold, silver, and bronze medalists.
+                        Complete semifinal and final matches in the <strong>Updated Bracket</strong> to determine gold, silver, and both bronze medalists.
                       </div>
                     </div>
                   )}
