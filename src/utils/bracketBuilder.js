@@ -590,6 +590,18 @@ export function mergeDivisionRounds(aRounds, bRounds, aTs = 0, bTs = 0) {
 
   rebuildBracketState(base);
   assignActiveMatchNumbers(base);
+
+  const mpA = aRounds[0]?.[0]?.manualPodium;
+  const mpB = bRounds[0]?.[0]?.manualPodium;
+  const mpTsA = Number(mpA?.updatedAt) || 0;
+  const mpTsB = Number(mpB?.updatedAt) || 0;
+  if (mpA || mpB) {
+    const chosenMp = mpTsB > mpTsA ? mpB : mpA;
+    if (base[0]?.[0] && chosenMp) {
+      base[0][0].manualPodium = JSON.parse(JSON.stringify(chosenMp));
+    }
+  }
+
   return base;
 }
 
@@ -839,9 +851,91 @@ export function removeCompetitorFromBracket(existingRounds, existingComps, compe
   assignActiveMatchNumbers(cloned);
   if (cloned[0]?.[0]) {
     cloned[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    if (cloned[0][0].manualPodium) {
+      const mp = { ...cloned[0][0].manualPodium };
+      let mpChanged = false;
+      for (const k of ['first', 'second', 'bronze1', 'bronze2']) {
+        if (mp[k]?.id === competitorId) {
+          mp[k] = null;
+          mpChanged = true;
+        }
+      }
+      if (mpChanged) {
+        mp.updatedAt = Date.now();
+        cloned[0][0].manualPodium = mp;
+      }
+    }
   }
 
   return { ok: true, rounds: cloned, mode: 'walkover_updated' };
+}
+
+function compactPodiumCompetitor(comp) {
+  if (!comp || !comp.name) return null;
+  return {
+    id: comp.id,
+    name: comp.name,
+    club: comp.club || 'Independent',
+    country: comp.country || '',
+    rank: comp.rank || ''
+  };
+}
+
+/**
+ * Sets or clears a manual podium slot (`first` | `second` | `bronze1` | `bronze2` | `'ALL'`)
+ * on `rounds[0][0].manualPodium`, optionally swapping when dragged between podium slots.
+ */
+export function setManualPodiumSlot(
+  rounds,
+  slotKey,
+  competitorOrNull = null,
+  sourcePodiumSlot = null,
+  targetCurrentComp = null
+) {
+  if (!Array.isArray(rounds) || !rounds[0]?.[0]) return rounds;
+  const validSlots = ['first', 'second', 'bronze1', 'bronze2'];
+  if (slotKey !== 'ALL' && !validSlots.includes(slotKey)) return rounds;
+
+  const cloned = JSON.parse(JSON.stringify(rounds));
+  const now = Date.now();
+  const prevMp = cloned[0][0].manualPodium || {};
+  const nextMp = {
+    first: prevMp.first ?? null,
+    second: prevMp.second ?? null,
+    bronze1: prevMp.bronze1 ?? null,
+    bronze2: prevMp.bronze2 ?? null,
+    updatedAt: now
+  };
+
+  if (slotKey === 'ALL') {
+    cloned[0][0].manualPodium = {
+      first: null,
+      second: null,
+      bronze1: null,
+      bronze2: null,
+      updatedAt: now
+    };
+    return cloned;
+  }
+
+  if (sourcePodiumSlot && validSlots.includes(sourcePodiumSlot) && sourcePodiumSlot !== slotKey) {
+    nextMp[slotKey] = compactPodiumCompetitor(competitorOrNull);
+    nextMp[sourcePodiumSlot] = compactPodiumCompetitor(targetCurrentComp);
+    cloned[0][0].manualPodium = nextMp;
+    return cloned;
+  }
+
+  const packed = compactPodiumCompetitor(competitorOrNull);
+  if (packed?.id) {
+    for (const k of validSlots) {
+      if (k !== slotKey && nextMp[k]?.id === packed.id) {
+        nextMp[k] = null;
+      }
+    }
+  }
+  nextMp[slotKey] = packed;
+  cloned[0][0].manualPodium = nextMp;
+  return cloned;
 }
 
 /**

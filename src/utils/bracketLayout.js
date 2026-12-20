@@ -62,30 +62,44 @@ export function getBracketPodium(rounds) {
   const finalMatch = finalRound?.[0];
   if (!finalMatch) return null;
 
-  const first = (finalMatch.status === 'completed' && finalMatch.winnerId)
+  const autoFirst = (finalMatch.status === 'completed' && finalMatch.winnerId)
     ? (finalMatch.winnerId === finalMatch.p1?.id ? finalMatch.p1 : finalMatch.p2)
     : null;
-  const second = (finalMatch.status === 'completed' && finalMatch.winnerId)
+  const autoSecond = (finalMatch.status === 'completed' && finalMatch.winnerId)
     ? (finalMatch.winnerId === finalMatch.p1?.id ? finalMatch.p2 : finalMatch.p1)
     : null;
 
-  let bronze1 = null;
-  let bronze2 = null;
+  let autoBronze1 = null;
+  let autoBronze2 = null;
   const semiRound = rounds[rounds.length - 2];
   if (semiRound) {
     const m1 = semiRound[0];
     const m2 = semiRound[1];
     if (m1 && m1.winnerId) {
       const loser = m1.winnerId === m1.p1?.id ? m1.p2 : m1.p1;
-      if (loser && loser.name) bronze1 = loser;
+      if (loser && loser.name) autoBronze1 = loser;
     }
     if (m2 && m2.winnerId) {
       const loser = m2.winnerId === m2.p1?.id ? m2.p2 : m2.p1;
-      if (loser && loser.name) bronze2 = loser;
+      if (loser && loser.name) autoBronze2 = loser;
     }
   }
 
-  return { first, second, bronze1, bronze2 };
+  const mp = rounds[0]?.[0]?.manualPodium || null;
+  const first = mp?.first ? mp.first : autoFirst;
+  const second = mp?.second ? mp.second : autoSecond;
+  const bronze1 = mp?.bronze1 ? mp.bronze1 : autoBronze1;
+  const bronze2 = mp?.bronze2 ? mp.bronze2 : autoBronze2;
+  const hasManualPodium = Boolean(mp && (mp.first || mp.second || mp.bronze1 || mp.bronze2));
+
+  return {
+    first,
+    second,
+    bronze1,
+    bronze2,
+    manual: mp,
+    hasManualPodium
+  };
 }
 
 export function getFeedingPlaceholderText(isP1, match, processedRounds, page = null) {

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import MatchModal from './MatchModal';
 import kyorixLogo from '../assets/kyorix-logo.png';
-import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState, placeCompetitorInBracket } from '../utils/bracketBuilder';
+import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState, placeCompetitorInBracket, setManualPodiumSlot } from '../utils/bracketBuilder';
 import {
   CARD_H,
   COL_W,
@@ -40,8 +40,10 @@ function BracketView({
   const [selectedMatch, setSelectedMatch] = useState(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  // Hover Path Tracking State
+  // Hover Path Tracking & Podium Drag-Drop State
   const [hoveredCompetitorId, setHoveredCompetitorId] = useState(null);
+  const [dragOverPodiumSlot, setDragOverPodiumSlot] = useState(null);
+  const [isDraggingPlayer, setIsDraggingPlayer] = useState(false);
 
   // Zoom & Pan State
   const [scale, setScale] = useState(1);
@@ -203,21 +205,103 @@ function BracketView({
     setSelectedMatch(null);
   };
 
-  // Drag and Drop Player Seeding Swap Handlers
+  // Drag and Drop Player Seeding Swap & Standings Handlers
   const isBracketStarted = rounds.some(round =>
     round.some(m => m.status === 'completed' && !m.isSingleCompetitor && m.winType !== 'BYE')
   );
   const isDragEnabled = !isBracketStarted;
 
-  const handleDragStart = (e, competitorId) => {
-    e.dataTransfer.setData("application/json", JSON.stringify({ competitorId, divisionId }));
+  const handleDragStart = (e, competitorId, compObj = null, sourcePodiumSlot = null) => {
+    setIsDraggingPlayer(true);
+    e.dataTransfer.setData("application/json", JSON.stringify({
+      competitorId,
+      competitor: compObj || null,
+      divisionId,
+      sourcePodiumSlot: sourcePodiumSlot || null
+    }));
     e.dataTransfer.effectAllowed = "move";
+  };
+
+  const handleDragEnd = () => {
+    setIsDraggingPlayer(false);
+    setDragOverPodiumSlot(null);
   };
 
   const handleDragOver = (e) => {
     if (!isDragEnabled) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
+  };
+
+  const resolveCompetitorFromRounds = (roundsList, compId) => {
+    if (!Array.isArray(roundsList) || !compId) return null;
+    for (const rnd of roundsList) {
+      for (const m of rnd) {
+        if (m.p1?.id === compId) return m.p1;
+        if (m.p2?.id === compId) return m.p2;
+      }
+    }
+    return null;
+  };
+
+  const handlePodiumDragOver = (e, slotKey) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+    if (dragOverPodiumSlot !== slotKey) {
+      setDragOverPodiumSlot(slotKey);
+    }
+  };
+
+  const handlePodiumDrop = (e, targetSlotKey, targetCurrentComp = null) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverPodiumSlot(null);
+    setIsDraggingPlayer(false);
+
+    try {
+      const dataStr = e.dataTransfer.getData("application/json");
+      if (!dataStr) return;
+      const parsed = JSON.parse(dataStr);
+      const sourceCompetitorId = parsed.competitorId;
+      const sourceDivisionId = parsed.divisionId || divisionId;
+      const sourcePodiumSlot = parsed.sourcePodiumSlot || null;
+
+      if (sourceDivisionId !== divisionId) return;
+      if (!sourceCompetitorId && !parsed.competitor) return;
+      if (sourcePodiumSlot && sourcePodiumSlot === targetSlotKey) return;
+
+      setBrackets(prev => {
+        const currentRounds = prev[divisionId];
+        if (!currentRounds) return prev;
+        const compObj = parsed.competitor || resolveCompetitorFromRounds(currentRounds, sourceCompetitorId);
+        if (!compObj) return prev;
+        const updated = setManualPodiumSlot(
+          currentRounds,
+          targetSlotKey,
+          compObj,
+          sourcePodiumSlot,
+          targetCurrentComp
+        );
+        return {
+          ...prev,
+          [divisionId]: updated
+        };
+      });
+    } catch (err) {
+      console.error("Podium drag-and-drop failed", err);
+    }
+  };
+
+  const handleClearPodiumSlot = (slotKey) => {
+    setBrackets(prev => {
+      const currentRounds = prev[divisionId];
+      if (!currentRounds) return prev;
+      return {
+        ...prev,
+        [divisionId]: setManualPodiumSlot(currentRounds, slotKey, null)
+      };
+    });
   };
 
   const handleDrop = (e, targetCompetitorId, targetMatchId = null, targetSide = null) => {
@@ -618,11 +702,12 @@ function BracketView({
                       <>
                         {/* Blue Corner Row */}
                         <div 
-                          className={`${getCompetitorClass(match, match.p1, 'blue')} ${isDragEnabled && match.p1 !== null ? 'draggable-comp' : ''}`}
+                          className={`${getCompetitorClass(match, match.p1, 'blue')} ${match.p1 !== null ? 'draggable-comp' : ''}`}
                           onMouseEnter={() => match.p1 && setHoveredCompetitorId(match.p1.id)}
                           onMouseLeave={() => setHoveredCompetitorId(null)}
-                          draggable={isDragEnabled && match.p1 !== null}
-                          onDragStart={isDragEnabled && match.p1 !== null ? (e) => handleDragStart(e, match.p1.id) : undefined}
+                          draggable={match.p1 !== null}
+                          onDragStart={match.p1 !== null ? (e) => handleDragStart(e, match.p1.id, match.p1) : undefined}
+                          onDragEnd={match.p1 !== null ? handleDragEnd : undefined}
                           onDragOver={isDragEnabled && (match.p1 !== null || rIndex === 0) ? handleDragOver : undefined}
                           onDrop={isDragEnabled && (match.p1 !== null || rIndex === 0) ? (e) => handleDrop(e, match.p1?.id || null, match.id, 'p1') : undefined}
                         >
@@ -652,11 +737,12 @@ function BracketView({
 
                         {/* Red Corner Row */}
                         <div 
-                          className={`${getCompetitorClass(match, match.p2, 'red')} ${isDragEnabled && match.p2 !== null ? 'draggable-comp' : ''}`}
+                          className={`${getCompetitorClass(match, match.p2, 'red')} ${match.p2 !== null ? 'draggable-comp' : ''}`}
                           onMouseEnter={() => match.p2 && setHoveredCompetitorId(match.p2.id)}
                           onMouseLeave={() => setHoveredCompetitorId(null)}
-                          draggable={isDragEnabled && match.p2 !== null}
-                          onDragStart={isDragEnabled && match.p2 !== null ? (e) => handleDragStart(e, match.p2.id) : undefined}
+                          draggable={match.p2 !== null}
+                          onDragStart={match.p2 !== null ? (e) => handleDragStart(e, match.p2.id, match.p2) : undefined}
+                          onDragEnd={match.p2 !== null ? handleDragEnd : undefined}
                           onDragOver={isDragEnabled && (match.p2 !== null || rIndex === 0) ? handleDragOver : undefined}
                           onDrop={isDragEnabled && (match.p2 !== null || rIndex === 0) ? (e) => handleDrop(e, match.p2?.id || null, match.id, 'p2') : undefined}
                         >
@@ -692,50 +778,136 @@ function BracketView({
           ))}
         </div>
 
-        {/* Floating Standings block (Interactive view) */}
+        {/* Floating Standings block (Interactive view — supports Drag & Drop from bracket athletes) */}
         {podium && (
-          <div className="standings-box standings-interactive no-print" style={{ 
-            position: 'absolute',
-            bottom: '20px',
-            right: '20px',
-            width: '260px', 
-            border: '1px solid var(--border-color)', 
-            borderRadius: '6px', 
-            backgroundColor: 'white',
-            overflow: 'hidden',
-            boxShadow: 'var(--shadow-md)',
-            zIndex: 10
-          }}>
+          <div
+            className="standings-box standings-interactive no-print"
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{ 
+              position: 'absolute',
+              bottom: '20px',
+              right: '20px',
+              width: '268px', 
+              border: isDraggingPlayer ? '1.5px dashed #2563eb' : '1px solid var(--border-color)', 
+              borderRadius: '6px', 
+              backgroundColor: 'white',
+              overflow: 'hidden',
+              boxShadow: 'var(--shadow-md)',
+              zIndex: 10
+            }}
+          >
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '0.28rem 0.6rem',
+              backgroundColor: isDraggingPlayer ? '#eff6ff' : '#f1f5f9',
+              borderBottom: '1px solid var(--border-color)',
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              color: isDraggingPlayer ? '#1d4ed8' : '#475569',
+              letterSpacing: '0.04em'
+            }}>
+              <span>{isDraggingPlayer ? 'DROP ATHLETE ON PODIUM SLOT' : 'STANDINGS (DRAG TO PLACE)'}</span>
+              {podium.hasManualPodium && (
+                <button
+                  type="button"
+                  onClick={() => handleClearPodiumSlot('ALL')}
+                  title="Clear manually dragged podium standings"
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#dc2626',
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: '0 0.2rem'
+                  }}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
             <table className="custom-table" style={{ fontSize: '0.8rem' }}>
               <tbody>
-                <tr>
-                  <td style={{ width: '45px', fontWeight: 'bold', borderRight: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: '#f8fafc' }}>1st</td>
-                  <td style={{ padding: '0.4rem 0.75rem', fontWeight: podium.first ? 'bold' : 'normal' }}>
-                    {podium.first?.name || ''}
-                  </td>
-                </tr>
-                <tr>
-                  <td style={{ fontWeight: 'bold', borderRight: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: '#f8fafc' }}>2nd</td>
-                  <td style={{ padding: '0.4rem 0.75rem' }}>
-                    {podium.second?.name || ''}
-                  </td>
-                </tr>
-                {numSemiMatches >= 1 && (
-                  <tr>
-                    <td style={{ fontWeight: 'bold', borderRight: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: '#f8fafc' }}>3rd</td>
-                    <td style={{ padding: '0.4rem 0.75rem' }}>
-                      {podium.bronze1?.name || ''}
-                    </td>
-                  </tr>
-                )}
-                {numSemiMatches >= 2 && (
-                  <tr>
-                    <td style={{ fontWeight: 'bold', borderRight: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: '#f8fafc' }}>3rd</td>
-                    <td style={{ padding: '0.4rem 0.75rem' }}>
-                      {podium.bronze2?.name || ''}
-                    </td>
-                  </tr>
-                )}
+                {[
+                  { key: 'first', label: '1st', comp: podium.first },
+                  { key: 'second', label: '2nd', comp: podium.second },
+                  ...((numSemiMatches >= 1 || podium.bronze1) ? [{ key: 'bronze1', label: '3rd', comp: podium.bronze1 }] : []),
+                  ...((numSemiMatches >= 2 || podium.bronze2) ? [{ key: 'bronze2', label: '3rd', comp: podium.bronze2 }] : [])
+                ].map(slot => {
+                  const isHovered = dragOverPodiumSlot === slot.key;
+                  const isManualSlot = Boolean(podium.manual?.[slot.key]);
+                  return (
+                    <tr
+                      key={slot.key}
+                      draggable={Boolean(slot.comp)}
+                      onDragStart={slot.comp ? (e) => handleDragStart(e, slot.comp.id, slot.comp, slot.key) : undefined}
+                      onDragEnd={handleDragEnd}
+                      onDragOver={(e) => handlePodiumDragOver(e, slot.key)}
+                      onDragLeave={() => {
+                        if (dragOverPodiumSlot === slot.key) setDragOverPodiumSlot(null);
+                      }}
+                      onDrop={(e) => handlePodiumDrop(e, slot.key, slot.comp)}
+                      style={{
+                        backgroundColor: isHovered ? '#dbeafe' : 'white',
+                        cursor: slot.comp ? 'grab' : 'default',
+                        transition: 'background-color 0.12s ease'
+                      }}
+                    >
+                      <td style={{
+                        width: '45px',
+                        fontWeight: 'bold',
+                        borderRight: '1px solid var(--border-color)',
+                        textAlign: 'center',
+                        backgroundColor: isHovered ? '#bfdbfe' : '#f8fafc'
+                      }}>
+                        {slot.label}
+                      </td>
+                      <td style={{
+                        padding: '0.4rem 0.65rem',
+                        fontWeight: slot.comp ? 'bold' : 'normal',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.35rem',
+                        minHeight: '30px'
+                      }}>
+                        <span style={{
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          color: slot.comp ? 'var(--text-main)' : '#94a3b8',
+                          fontSize: slot.comp ? '0.8rem' : '0.72rem'
+                        }}>
+                          {slot.comp?.name || (isDraggingPlayer ? 'Drop here' : '')}
+                        </span>
+                        {isManualSlot && slot.comp && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleClearPodiumSlot(slot.key);
+                            }}
+                            title={`Remove ${slot.comp.name} from ${slot.label} place`}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#64748b',
+                              cursor: 'pointer',
+                              fontSize: '0.85rem',
+                              lineHeight: 1,
+                              padding: '0 2px',
+                              flexShrink: 0
+                            }}
+                          >
+                            &times;
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -760,13 +932,13 @@ function BracketView({
                   <td style={{ fontWeight: 'bold', borderRight: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: '#f8fafc' }}>2nd</td>
                   <td style={{ padding: '0.4rem 0.75rem' }}>{podium.second?.name || ''}</td>
                 </tr>
-                {numSemiMatches >= 1 && (
+                {(numSemiMatches >= 1 || podium.bronze1) && (
                   <tr>
                     <td style={{ fontWeight: 'bold', borderRight: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: '#f8fafc' }}>3rd</td>
                     <td style={{ padding: '0.4rem 0.75rem' }}>{podium.bronze1?.name || ''}</td>
                   </tr>
                 )}
-                {numSemiMatches >= 2 && (
+                {(numSemiMatches >= 2 || podium.bronze2) && (
                   <tr>
                     <td style={{ fontWeight: 'bold', borderRight: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: '#f8fafc' }}>3rd</td>
                     <td style={{ padding: '0.4rem 0.75rem' }}>{podium.bronze2?.name || ''}</td>
@@ -1100,13 +1272,13 @@ function BracketView({
                           <td style={{ width: '45px', fontWeight: 'bold', borderRight: '1px solid #cbd5e1', textAlign: 'center', backgroundColor: '#f8fafc', padding: '0.4rem 0.75rem' }}>2nd</td>
                           <td style={{ padding: '0.4rem 0.75rem' }}>{podium.second?.name || ''}</td>
                         </tr>
-                        {numSemiMatches >= 1 && (
+                        {(numSemiMatches >= 1 || podium.bronze1) && (
                           <tr style={{ borderBottom: '1px solid #e2e8f0' }}>
                             <td style={{ width: '45px', fontWeight: 'bold', borderRight: '1px solid #cbd5e1', textAlign: 'center', backgroundColor: '#f8fafc', padding: '0.4rem 0.75rem' }}>3rd</td>
                             <td style={{ padding: '0.4rem 0.75rem' }}>{podium.bronze1?.name || ''}</td>
                           </tr>
                         )}
-                        {numSemiMatches >= 2 && (
+                        {(numSemiMatches >= 2 || podium.bronze2) && (
                           <tr>
                             <td style={{ width: '45px', fontWeight: 'bold', borderRight: '1px solid #cbd5e1', textAlign: 'center', backgroundColor: '#f8fafc', padding: '0.4rem 0.75rem' }}>3rd</td>
                             <td style={{ padding: '0.4rem 0.75rem' }}>{podium.bronze2?.name || ''}</td>

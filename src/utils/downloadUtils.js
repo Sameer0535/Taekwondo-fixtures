@@ -301,8 +301,8 @@ export function exportBracketSvg({
       { rank: '1st', name: podium.first?.name || '' },
       { rank: '2nd', name: podium.second?.name || '' }
     ];
-    if (numSemiMatches >= 1) podiumRows.push({ rank: '3rd', name: podium.bronze1?.name || '' });
-    if (numSemiMatches >= 2) podiumRows.push({ rank: '3rd', name: podium.bronze2?.name || '' });
+    if (numSemiMatches >= 1 || podium.bronze1) podiumRows.push({ rank: '3rd', name: podium.bronze1?.name || '' });
+    if (numSemiMatches >= 2 || podium.bronze2) podiumRows.push({ rank: '3rd', name: podium.bronze2?.name || '' });
 
     const boxW = 260;
     const rowH = 26;
@@ -479,8 +479,8 @@ function drawPdfPodiumBox(doc, { podium, numSemiMatches, boxX, boxY, scale }) {
     { rank: '1st', name: podium.first?.name || '', bold: Boolean(podium.first) },
     { rank: '2nd', name: podium.second?.name || '', bold: false }
   ];
-  if (numSemiMatches >= 1) rows.push({ rank: '3rd', name: podium.bronze1?.name || '', bold: false });
-  if (numSemiMatches >= 2) rows.push({ rank: '3rd', name: podium.bronze2?.name || '', bold: false });
+  if (numSemiMatches >= 1 || podium.bronze1) rows.push({ rank: '3rd', name: podium.bronze1?.name || '', bold: false });
+  if (numSemiMatches >= 2 || podium.bronze2) rows.push({ rank: '3rd', name: podium.bronze2?.name || '', bold: false });
 
   const boxW = 260 * scale;
   const rowH = 26 * scale;
@@ -675,7 +675,7 @@ function drawPdfPageContent(doc, spec, pageNum, totalPages, logoInfo) {
       });
     }
   } else {
-    const podiumRowsCount = 2 + (spec.numSemiMatches >= 1 ? 1 : 0) + (spec.numSemiMatches >= 2 ? 1 : 0);
+    const podiumRowsCount = 2 + ((spec.numSemiMatches >= 1 || spec.podium?.bronze1) ? 1 : 0) + ((spec.numSemiMatches >= 2 || spec.podium?.bronze2) ? 1 : 0);
     const podiumH = spec.podium ? podiumRowsCount * 26 + 24 : 0;
     const logicalW = Math.max(spec.containerWidth, 900);
     const logicalH = Math.max(spec.columnHeight, podiumH + 120);

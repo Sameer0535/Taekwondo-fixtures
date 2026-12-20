@@ -3,6 +3,7 @@ import BracketView from './BracketView';
 import kyorixLogo from '../assets/kyorix-logo.png';
 import { nocToIso } from '../utils/countries';
 import { EVENT_TYPES, AGE_ORDER_MAP } from '../data/tournamentCategories';
+import { getBracketPodium } from '../utils/bracketLayout';
 import { exportResultsCsv, exportResultsPdf, exportResultsWord } from '../utils/downloadUtils';
 
 // Clean SVG Icons
@@ -130,42 +131,20 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
         const finalMatch = finalRound?.[0];
         const isMainComplete = finalMatch?.status === 'completed';
 
-        if (totalMatches === 0) {
-          status = 'Not Started';
-        } else if (isMainComplete) {
-          status = 'Completed';
-        } else {
-          status = 'In Progress';
+        const rawPodium = getBracketPodium(rounds);
+        const hasAnyMedalist = Boolean(
+          rawPodium && (rawPodium.first || rawPodium.second || rawPodium.bronze1 || rawPodium.bronze2)
+        );
+        if (hasAnyMedalist) {
+          podium = rawPodium;
         }
 
-        if (completedMatches > 0) {
-          const first = (finalMatch?.status === 'completed' && finalMatch.winnerId) ? 
-            (finalMatch.winnerId === finalMatch.p1?.id ? finalMatch.p1 : finalMatch.p2) : null;
-          const second = (finalMatch?.status === 'completed' && finalMatch.winnerId) ? 
-            (finalMatch.winnerId === finalMatch.p1?.id ? finalMatch.p2 : finalMatch.p1) : null;
-          
-          let bronze1 = null;
-          let bronze2 = null;
-
-          const semiRound = rounds[rounds.length - 2];
-          if (semiRound) {
-            const m1 = semiRound[0];
-            const m2 = semiRound[1];
-            if (m1 && m1.winnerId) {
-              const loser = m1.winnerId === m1.p1?.id ? m1.p2 : m1.p1;
-              if (loser && loser.name) {
-                bronze1 = loser;
-              }
-            }
-            if (m2 && m2.winnerId) {
-              const loser = m2.winnerId === m2.p1?.id ? m2.p2 : m2.p1;
-              if (loser && loser.name) {
-                bronze2 = loser;
-              }
-            }
-          }
-
-          podium = { first, second, bronze1, bronze2 };
+        if (isMainComplete || Boolean(podium?.first)) {
+          status = 'Completed';
+        } else if (completedMatches > 0 || hasAnyMedalist) {
+          status = 'In Progress';
+        } else {
+          status = 'Not Started';
         }
       }
 
