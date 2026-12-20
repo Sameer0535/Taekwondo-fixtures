@@ -7,6 +7,11 @@ import {
   queryPostgresSql,
   ensureTableSchema
 } from './_neonClient.js';
+import {
+  isBlobConfigured,
+  readBlobJson,
+  writeBlobJson
+} from './_blobClient.js';
 
 const SYNC_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS tkd_live_sync_rooms (
@@ -16,8 +21,17 @@ const SYNC_TABLE_SQL = `
   )
 `;
 
+const BLOB_SYNC_PREFIX = 'tkd/live-sync/';
 // In-memory cache (warm serverless instances & single-node environments)
 const memoryStore = new Map();
+
+function roomMetaBlobPath(room) {
+  return `${BLOB_SYNC_PREFIX}${room}/meta.json`;
+}
+
+function roomStateBlobPath(room) {
+  return `${BLOB_SYNC_PREFIX}${room}/state.json`;
+}
 
 function sanitizeRoomId(raw) {
   const cleaned = String(raw || 'default')
@@ -30,6 +44,9 @@ function sanitizeRoomId(raw) {
 }
 
 function getStorageConfig() {
+  if (isBlobConfigured()) {
+    return { mode: 'blob' };
+  }
   const pgUrl = getPostgresConnectionString();
   if (pgUrl) {
     return { mode: 'postgres', pgUrl };
@@ -46,8 +63,83 @@ function getTempFilePath(room) {
   return path.join(os.tmpdir(), `tkd-fixtures-sync-${room}.json`);
 }
 
-async function readRoomRecord(room) {
+function isVersionUnchanged(meta, since, sinceTs) {
+  if (!meta) return false;
+  const mVer = Number(meta.version) || 0;
+  const mTs = Number(meta.updatedAt) || 0;
+  return sinceTs > 0
+    ? (mTs === sinceTs && mVer === since)
+    : (since > 0 && mVer <= since);
+}
+
+/**
+ * Lightweight header check (`meta.json` or integer columns only) before transferring
+ * full multi-division state JSON on polling cycles.
+ */
+async function readRoomMetaFast(room) {
   const cfg = getStorageConfig();
+
+  if (cfg.mode === 'blob') {
+    try {
+      const meta = await readBlobJson(roomMetaBlobPath(room), { maxMemoryCacheMs: 2500 });
+      if (meta) return { meta, mode: 'blob', exists: true };
+      const warm = memoryStore.get(room);
+      if (warm) {
+        return {
+          meta: { version: warm.version, updatedAt: warm.updatedAt, updatedBy: warm.updatedBy },
+          mode: 'blob',
+          exists: true
+        };
+      }
+      return { meta: null, mode: 'blob', exists: false };
+    } catch (err) {
+      console.error('[live-sync] Blob meta read failed, falling back:', err?.message);
+    }
+  }
+
+  if (cfg.mode === 'postgres') {
+    try {
+      await ensureTableSchema(cfg.pgUrl, 'live_sync_rooms', SYNC_TABLE_SQL);
+      const res = await queryPostgresSql(
+        cfg.pgUrl,
+        `SELECT updated_at, (record->>'version')::bigint AS version, (record->>'updatedBy') AS updated_by
+         FROM tkd_live_sync_rooms WHERE room = $1 LIMIT 1`,
+        [room]
+      );
+      const row = res.rows?.[0];
+      if (!row) return { meta: null, mode: 'postgres', exists: false };
+      return {
+        meta: {
+          version: Number(row.version) || 0,
+          updatedAt: Number(row.updated_at) || 0,
+          updatedBy: row.updated_by || 'unknown'
+        },
+        mode: 'postgres',
+        exists: true
+      };
+    } catch (err) {
+      console.error('[live-sync] Postgres meta read failed, falling back:', err?.message);
+    }
+  }
+
+  return null;
+}
+
+async function readRoomRecord(room, { maxMemoryCacheMs = 2000 } = {}) {
+  const cfg = getStorageConfig();
+
+  if (cfg.mode === 'blob') {
+    try {
+      const parsed = await readBlobJson(roomStateBlobPath(room), { maxMemoryCacheMs });
+      if (parsed) {
+        memoryStore.set(room, parsed);
+        return parsed;
+      }
+      return null;
+    } catch (err) {
+      console.error('[live-sync] Blob read failed, falling back to memory:', err?.message);
+    }
+  }
 
   if (cfg.mode === 'postgres') {
     try {
@@ -105,6 +197,23 @@ async function readRoomRecord(room) {
 async function writeRoomRecord(room, record) {
   const cfg = getStorageConfig();
   memoryStore.set(room, record);
+
+  if (cfg.mode === 'blob') {
+    try {
+      const metaPayload = {
+        version: Number(record?.version) || 0,
+        updatedAt: Number(record?.updatedAt) || Date.now(),
+        updatedBy: record?.updatedBy || 'unknown'
+      };
+      await Promise.all([
+        writeBlobJson(roomStateBlobPath(room), record),
+        writeBlobJson(roomMetaBlobPath(room), metaPayload)
+      ]);
+      return 'blob';
+    } catch (err) {
+      console.error('[live-sync] Blob write failed, using temp file fallback:', err?.message);
+    }
+  }
 
   if (cfg.mode === 'postgres') {
     try {
@@ -309,7 +418,40 @@ export default async function handler(req, res) {
     const storageCfg = getStorageConfig();
 
     if (req.method === 'GET') {
-      const record = await readRoomRecord(room);
+      if (since > 0 || sinceTs > 0) {
+        const fast = await readRoomMetaFast(room);
+        if (fast) {
+          if (!fast.exists) {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({
+              ok: true,
+              room,
+              version: 0,
+              updatedAt: 0,
+              storageMode: fast.mode,
+              state: null
+            }));
+            return;
+          }
+          if (isVersionUnchanged(fast.meta, since, sinceTs)) {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({
+              ok: true,
+              room,
+              version: fast.meta.version,
+              updatedAt: fast.meta.updatedAt,
+              updatedBy: fast.meta.updatedBy,
+              storageMode: fast.mode,
+              unchanged: true
+            }));
+            return;
+          }
+        }
+      }
+
+      const record = await readRoomRecord(room, { maxMemoryCacheMs: since === 0 && sinceTs === 0 ? 0 : 2000 });
       if (!record) {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json');
@@ -324,9 +466,7 @@ export default async function handler(req, res) {
         return;
       }
 
-      const isUnchanged = sinceTs > 0
-        ? (record.updatedAt === sinceTs && record.version === since)
-        : (since > 0 && record.version <= since);
+      const isUnchanged = isVersionUnchanged(record, since, sinceTs);
 
       if (isUnchanged) {
         res.statusCode = 200;
@@ -386,7 +526,7 @@ export default async function handler(req, res) {
         settingsUpdatedAt: Number(body.updatedAt) || Date.now()
       };
 
-      const existing = await readRoomRecord(targetRoom);
+      const existing = await readRoomRecord(targetRoom, { maxMemoryCacheMs: 0 });
       const merged = mergeServerState(existing, {
         clientId: body.clientId || 'legacy',
         version: body.version,

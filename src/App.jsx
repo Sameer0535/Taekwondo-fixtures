@@ -546,12 +546,12 @@ function FixturesWorkspace({
       // 3. Initial pull on mount / room switch (standalone mode only; EvtMgr hosts sync when embedded)
       pullFromServer(roomId, true);
 
-      // 4. Periodic live sync poll (every 8s when visible to avoid hammering DB quota)
+      // 4. Periodic live sync poll (every 15s when visible; server checks tiny meta ETag first)
       pollInterval = setInterval(() => {
         if (document.visibilityState === 'visible' && !isPushingRef.current) {
           pullFromServer(roomId, false);
         }
-      }, 8000);
+      }, 15000);
     } else {
       setSyncStatus('synced');
     }
@@ -2576,7 +2576,15 @@ function FixturesWorkspace({
                     {syncStatus === 'synced' ? 'Connected & Synced' : syncStatus === 'syncing' ? 'Syncing with server...' : 'Offline / Local Mode'}
                   </span>
                   <span className="badge badge-blue">
-                    {syncStorageMode === 'postgres' ? 'Cloud DB' : (syncStorageMode === 'kv' ? 'Cloud KV' : syncStorageMode === 'relay' ? 'Live Server Relay' : 'Local Only')}
+                    {syncStorageMode === 'blob'
+                      ? 'Cloud Sync'
+                      : syncStorageMode === 'postgres'
+                        ? 'Cloud DB'
+                        : syncStorageMode === 'kv'
+                          ? 'Cloud KV'
+                          : syncStorageMode === 'relay'
+                            ? 'Live Server Relay'
+                            : 'Local Only'}
                   </span>
                 </div>
                 <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
@@ -2760,6 +2768,12 @@ function App() {
         setAccessOfflineNotice('Offline check paused');
         return;
       }
+      const rejectionCodes = ['EXPIRED', 'REVOKED', 'PAUSED', 'DEVICE_RESET', 'NOT_FOUND', 'DEVICE_LIMIT', 'MISSING_KEY', 'MISSING_DEVICE'];
+      const isExplicitKeyRejection = rejectionCodes.includes(res.code) || [401, 403, 404].includes(Number(res.status));
+      if (!isExplicitKeyRejection && (!res.ok || !res.valid || !res.key || Number(res.status) >= 500)) {
+        setAccessOfflineNotice('Server check paused');
+        return;
+      }
       setAccessOfflineNotice('');
       if (!res.ok || !res.valid || !res.key) {
         const msgByCode = {
@@ -2787,7 +2801,7 @@ function App() {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         runHeartbeat();
       }
-    }, 60000);
+    }, 180000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         runHeartbeat();

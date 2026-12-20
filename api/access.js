@@ -7,8 +7,16 @@ import {
   queryPostgresSql,
   ensureTableSchema
 } from './_neonClient.js';
+import {
+  isBlobConfigured,
+  readBlobJson,
+  writeBlobJson,
+  deleteBlobPath,
+  listBlobPaths
+} from './_blobClient.js';
 
 const KEYS_HASH = 'tkd_fixtures_access:keys';
+const BLOB_KEYS_PREFIX = 'tkd/access-keys/';
 const LOCAL_FALLBACK_FILE = path.join(os.tmpdir(), 'tkd-fixtures-access-keys.json');
 const localMemoryKeys = new Map();
 
@@ -21,9 +29,13 @@ const ACCESS_TABLE_SQL = `
   )
 `;
 
-const HEARTBEAT_WRITE_MIN_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const HEARTBEAT_WRITE_MIN_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function accessKeyBlobPath(cleanKey) {
+  return `${BLOB_KEYS_PREFIX}${cleanKey}.json`;
+}
 
 function sendJson(res, statusCode, payload) {
   res.statusCode = statusCode;
@@ -126,6 +138,9 @@ async function saveLocalFallbackMap() {
 }
 
 function getStorageBackend() {
+  if (isBlobConfigured()) {
+    return { mode: 'blob' };
+  }
   const pgUrl = getPostgresConnectionString();
   if (pgUrl) {
     return { mode: 'postgres', pgUrl };
@@ -141,15 +156,57 @@ function getStorageBackend() {
 }
 
 function assertStorageConfigured(storage) {
-  if (storage?.mode === 'postgres' || storage?.mode === 'kv') return;
+  if (storage?.mode === 'blob' || storage?.mode === 'postgres' || storage?.mode === 'kv') return;
   if (storage?.mode === 'unconfigured' || process.env.VERCEL === '1' || process.env.VERCEL_ENV) {
-    const err = new Error('Database storage (Neon Postgres or Upstash KV) is not configured in Vercel Environment Variables.');
+    const err = new Error('Database storage (Vercel Blob, Neon Postgres, or Upstash KV) is not configured in Vercel Environment Variables.');
     err.statusCode = 503;
     throw err;
   }
 }
 
-async function getKeyRecord(storage, cleanKey) {
+async function tryRecoverKeyFromSecondaryStores(cleanKey) {
+  const kv = getKvConfig();
+  if (kv) {
+    try {
+      const raw = await runKvCommand(kv, ['HGET', KEYS_HASH, cleanKey]);
+      if (raw) {
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      }
+    } catch {
+      // Ignore secondary KV quota or network errors
+    }
+  }
+  const pgUrl = getPostgresConnectionString();
+  if (pgUrl) {
+    try {
+      await ensureTableSchema(pgUrl, 'access_keys', ACCESS_TABLE_SQL);
+      const res = await queryPostgresSql(
+        pgUrl,
+        'SELECT data FROM tkd_access_keys WHERE key = $1 LIMIT 1',
+        [cleanKey]
+      );
+      const raw = res.rows?.[0]?.data;
+      if (raw) {
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      }
+    } catch {
+      // Ignore secondary Postgres quota errors (e.g., 402)
+    }
+  }
+  return null;
+}
+
+async function getKeyRecord(storage, cleanKey, { maxMemoryCacheMs = 0 } = {}) {
+  if (storage?.mode === 'blob') {
+    const record = await readBlobJson(accessKeyBlobPath(cleanKey), { maxMemoryCacheMs });
+    if (record) return record;
+    const recovered = await tryRecoverKeyFromSecondaryStores(cleanKey);
+    if (recovered && recovered.key) {
+      await writeBlobJson(accessKeyBlobPath(cleanKey), recovered);
+      return recovered;
+    }
+    return null;
+  }
   if (storage?.mode === 'postgres') {
     await ensureTableSchema(storage.pgUrl, 'access_keys', ACCESS_TABLE_SQL);
     const res = await queryPostgresSql(
@@ -172,6 +229,10 @@ async function getKeyRecord(storage, cleanKey) {
 }
 
 async function saveKeyRecord(storage, record) {
+  if (storage?.mode === 'blob') {
+    await writeBlobJson(accessKeyBlobPath(record.key), record);
+    return;
+  }
   if (storage?.mode === 'postgres') {
     await ensureTableSchema(storage.pgUrl, 'access_keys', ACCESS_TABLE_SQL);
     const nowTs = Date.now();
@@ -201,6 +262,12 @@ async function saveKeyRecord(storage, record) {
 }
 
 async function deleteKeyRecord(storage, cleanKey) {
+  if (storage?.mode === 'blob') {
+    const existing = await readBlobJson(accessKeyBlobPath(cleanKey));
+    if (!existing) return false;
+    await deleteBlobPath(accessKeyBlobPath(cleanKey));
+    return true;
+  }
   if (storage?.mode === 'postgres') {
     await ensureTableSchema(storage.pgUrl, 'access_keys', ACCESS_TABLE_SQL);
     const res = await queryPostgresSql(
@@ -222,6 +289,42 @@ async function deleteKeyRecord(storage, cleanKey) {
 }
 
 async function listAllKeyRecords(storage) {
+  if (storage?.mode === 'blob') {
+    const paths = await listBlobPaths(BLOB_KEYS_PREFIX);
+    const items = await Promise.all(
+      paths
+        .filter(p => p.endsWith('.json'))
+        .map(p => readBlobJson(p).catch(() => null))
+    );
+    const list = items.filter(Boolean);
+    const known = new Set(list.map(r => r.key));
+
+    // Also inspect legacy KV / Postgres once per admin_list if reachable without quota errors
+    const kv = getKvConfig();
+    if (kv) {
+      try {
+        const res = await runKvCommand(kv, ['HGETALL', KEYS_HASH]);
+        const rawVals = Array.isArray(res)
+          ? res.filter((_, idx) => idx % 2 === 1)
+          : (res && typeof res === 'object' ? Object.values(res) : []);
+        for (const rawVal of rawVals) {
+          try {
+            const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
+            if (parsed?.key && !known.has(parsed.key)) {
+              known.add(parsed.key);
+              list.push(parsed);
+              await writeBlobJson(accessKeyBlobPath(parsed.key), parsed);
+            }
+          } catch {
+            // skip invalid entry
+          }
+        }
+      } catch {
+        // Ignore KV quota error
+      }
+    }
+    return list;
+  }
   if (storage?.mode === 'postgres') {
     await ensureTableSchema(storage.pgUrl, 'access_keys', ACCESS_TABLE_SQL);
     const res = await queryPostgresSql(
@@ -458,7 +561,8 @@ export default async function handler(req, res) {
       return sendJson(res, 200, {
         ok: true,
         serverTime: now,
-        kvConfigured: storage.mode === 'postgres' || storage.mode === 'kv',
+        kvConfigured: storage.mode === 'blob' || storage.mode === 'postgres' || storage.mode === 'kv',
+        blobConfigured: storage.mode === 'blob',
         postgresConfigured: storage.mode === 'postgres',
         adminConfigured: Boolean(creds),
         storageMode: storage.mode
@@ -505,7 +609,9 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { ok: false, code: 'MISSING_DEVICE', error: 'Missing device identifier.', serverTime: now });
       }
 
-      const record = await getKeyRecord(storage, cleanKey);
+      const record = await getKeyRecord(storage, cleanKey, {
+        maxMemoryCacheMs: action === 'heartbeat' ? 5000 : 0
+      });
       if (!record) {
         return sendJson(res, 404, { ok: false, code: 'NOT_FOUND', error: 'Invalid access key. Please check with the organizer.', serverTime: now });
       }
@@ -626,7 +732,8 @@ export default async function handler(req, res) {
       return sendJson(res, 200, {
         ok: true,
         serverTime: now,
-        kvConfigured: storage.mode === 'postgres' || storage.mode === 'kv',
+        kvConfigured: storage.mode === 'blob' || storage.mode === 'postgres' || storage.mode === 'kv',
+        blobConfigured: storage.mode === 'blob',
         postgresConfigured: storage.mode === 'postgres',
         storageMode: storage.mode,
         keys: formatted
@@ -721,7 +828,9 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { ok: false, error: 'Key and update operation are required.' });
       }
 
-      const record = await getKeyRecord(storage, cleanKey);
+      const record = await getKeyRecord(storage, cleanKey, {
+        maxMemoryCacheMs: action === 'heartbeat' ? 5000 : 0
+      });
       if (!record) {
         return sendJson(res, 404, { ok: false, error: `Key "${cleanKey}" not found.` });
       }
