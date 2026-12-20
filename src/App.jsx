@@ -1233,7 +1233,13 @@ function FixturesWorkspace({
     if (!Array.isArray(existingRounds) || existingRounds.length === 0) {
       return { ok: false, error: 'Generate this bracket first before placing players into slots.' };
     }
-    const placed = placeCompetitorInBracket(existingRounds, compId, targetMatchId, targetSide);
+    let placed = placeCompetitorInBracket(existingRounds, compId, targetMatchId, targetSide, { allowResetCompleted: false });
+    if (placed.needsConfirm) {
+      if (!window.confirm(`${placed.error}\n\nContinue and reset that match result?`)) {
+        return { ok: false, cancelled: true };
+      }
+      placed = placeCompetitorInBracket(existingRounds, compId, targetMatchId, targetSide, { allowResetCompleted: true });
+    }
     if (!placed.ok) {
       return { ok: false, error: placed.error || 'Could not place athlete in that slot.' };
     }
@@ -2143,376 +2149,376 @@ function FixturesWorkspace({
           const activeBaseId = activeViewingDiv ? (activeViewingDiv.baseDivId || activeViewingDiv.id) : null;
           const activeSiblingGroups = (tournamentMode === 'group4' && activeBaseId)
             ? Object.values(divisions)
-                .filter(d => (d.baseDivId || d.id) === activeBaseId)
-                .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1))
+              .filter(d => (d.baseDivId || d.id) === activeBaseId)
+              .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1))
             : [];
           const isMultiGroupViewing = tournamentMode === 'group4' && activeSiblingGroups.length > 1;
           const hasCustomGroupOverrides = activeSiblingGroups.some(g => g.usesManualGroups);
 
           return (
-          <div className="card">
-            {/* Multi-Filter Pills & Dropdowns for Brackets */}
-            {renderDivisionFilterBar()}
+            <div className="card">
+              {/* Multi-Filter Pills & Dropdowns for Brackets */}
+              {renderDivisionFilterBar()}
 
-            <div className="card-title no-print" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                {activeViewingDiv && (
-                  <span className={`badge ${activeViewingDiv.categoryType === 'Freshers' ? 'badge-green' : 'badge-blue'}`}>
-                    {activeViewingDiv.categoryType === 'Freshers' ? 'Freshers' : 'Regular'}
-                  </span>
-                )}
-                <span>
-                  {activeViewingDiv
-                    ? (isMultiGroupViewing
-                      ? `${activeViewingDiv.name.replace(/\s*\(Group \d+\)$/i, '')} (${activeSiblingGroups.length} Groups)`
-                      : activeViewingDiv.name)
-                    : 'Bracket Viewer'}
-                </span>
-              </div>
-
-              <select
-                value={selectedDivisionId}
-                onChange={(e) => setSelectedDivisionId(e.target.value)}
-                className="form-control"
-                style={{ width: 'auto', minWidth: '260px' }}
-              >
-                <option value="" disabled>Select a division</option>
-                {freshersDivisions.length > 0 && (
-                  <optgroup label="Freshers Divisions">
-                    {freshersDivisions.map(div => (
-                      <option key={div.id} value={div.id}>
-                        {div.name} ({div.count} players)
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {regularDivisions.length > 0 && (
-                  <optgroup label="Regular Divisions">
-                    {regularDivisions.map(div => (
-                      <option key={div.id} value={div.id}>
-                        {div.name} ({div.count} players)
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-
-              {selectedDivisionId && !isMultiGroupViewing && !brackets[selectedDivisionId] && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
-                    onClick={() => setAddPlayersModalDivId(selectedDivisionId)}
-                    title="Add player(s) directly to this division"
-                  >
-                    + Add Player
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
-                    onClick={() => setManagePlayersModalDivId(selectedDivisionId)}
-                    title="Delete or manage athletes in this division"
-                  >
-                    Delete / Place
-                  </button>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => handleGenerateBracket(selectedDivisionId)}
-                    disabled={(divisions[selectedDivisionId]?.count || 0) < 1}
-                  >
-                    Generate Bracket
-                  </button>
-                </>
-              )}
-
-              {isMultiGroupViewing && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                  {activeSiblingGroups.some(grp => !brackets[grp.id]) && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => {
-                        const now = Date.now();
-                        applyLocalMutation(prev => {
-                          const nextBrackets = { ...prev.brackets };
-                          const nextUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
-                          activeSiblingGroups.forEach(grp => {
-                            if (!nextBrackets[grp.id] && grp.competitors.length >= 1) {
-                              nextBrackets[grp.id] = generateBracket(grp.competitors);
-                              nextUpdatedAt[grp.id] = now;
-                            }
-                          });
-                          return {
-                            ...prev,
-                            brackets: nextBrackets,
-                            bracketUpdatedAt: nextUpdatedAt
-                          };
-                        }, { immediatePush: true });
-                      }}
-                    >
-                      Generate All {activeSiblingGroups.length} Groups
-                    </button>
+              <div className="card-title no-print" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  {activeViewingDiv && (
+                    <span className={`badge ${activeViewingDiv.categoryType === 'Freshers' ? 'badge-green' : 'badge-blue'}`}>
+                      {activeViewingDiv.categoryType === 'Freshers' ? 'Freshers' : 'Regular'}
+                    </span>
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => downloadDivisionsPdf(activeSiblingGroups, activeViewingDiv?.name?.replace(/\s*\(Group \d+\)$/i, '') || 'group4_category', `cat_${activeBaseId}`)}
-                    disabled={!!pdfExportMode}
-                    title="Download all groups of this category in one PDF"
-                  >
-                    {pdfExportMode === `cat_${activeBaseId}` ? 'Building PDF...' : `Category PDF (${activeSiblingGroups.length} Groups)`}
-                  </button>
-                  {hasCustomGroupOverrides && (
+                  <span>
+                    {activeViewingDiv
+                      ? (isMultiGroupViewing
+                        ? `${activeViewingDiv.name.replace(/\s*\(Group \d+\)$/i, '')} (${activeSiblingGroups.length} Groups)`
+                        : activeViewingDiv.name)
+                      : 'Bracket Viewer'}
+                  </span>
+                </div>
+
+                <select
+                  value={selectedDivisionId}
+                  onChange={(e) => setSelectedDivisionId(e.target.value)}
+                  className="form-control"
+                  style={{ width: 'auto', minWidth: '260px' }}
+                >
+                  <option value="" disabled>Select a division</option>
+                  {freshersDivisions.length > 0 && (
+                    <optgroup label="Freshers Divisions">
+                      {freshersDivisions.map(div => (
+                        <option key={div.id} value={div.id}>
+                          {div.name} ({div.count} players)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {regularDivisions.length > 0 && (
+                    <optgroup label="Regular Divisions">
+                      {regularDivisions.map(div => (
+                        <option key={div.id} value={div.id}>
+                          {div.name} ({div.count} players)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+
+                {selectedDivisionId && !isMultiGroupViewing && !brackets[selectedDivisionId] && (
+                  <>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => handleRebalanceGroup4Category(activeBaseId)}
-                      title="Reset manual cross-group moves and auto-balance groups"
+                      style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
+                      onClick={() => setAddPlayersModalDivId(selectedDivisionId)}
+                      title="Add player(s) directly to this division"
                     >
-                      Rebalance Groups
+                      + Add Player
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+                      onClick={() => setManagePlayersModalDivId(selectedDivisionId)}
+                      title="Delete or manage athletes in this division"
+                    >
+                      Delete / Place
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => handleGenerateBracket(selectedDivisionId)}
+                      disabled={(divisions[selectedDivisionId]?.count || 0) < 1}
+                    >
+                      Generate Bracket
+                    </button>
+                  </>
+                )}
+
+                {isMultiGroupViewing && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    {activeSiblingGroups.some(grp => !brackets[grp.id]) && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          const now = Date.now();
+                          applyLocalMutation(prev => {
+                            const nextBrackets = { ...prev.brackets };
+                            const nextUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+                            activeSiblingGroups.forEach(grp => {
+                              if (!nextBrackets[grp.id] && grp.competitors.length >= 1) {
+                                nextBrackets[grp.id] = generateBracket(grp.competitors);
+                                nextUpdatedAt[grp.id] = now;
+                              }
+                            });
+                            return {
+                              ...prev,
+                              brackets: nextBrackets,
+                              bracketUpdatedAt: nextUpdatedAt
+                            };
+                          }, { immediatePush: true });
+                        }}
+                      >
+                        Generate All {activeSiblingGroups.length} Groups
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => downloadDivisionsPdf(activeSiblingGroups, activeViewingDiv?.name?.replace(/\s*\(Group \d+\)$/i, '') || 'group4_category', `cat_${activeBaseId}`)}
+                      disabled={!!pdfExportMode}
+                      title="Download all groups of this category in one PDF"
+                    >
+                      {pdfExportMode === `cat_${activeBaseId}` ? 'Building PDF...' : `Category PDF (${activeSiblingGroups.length} Groups)`}
+                    </button>
+                    {hasCustomGroupOverrides && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleRebalanceGroup4Category(activeBaseId)}
+                        title="Reset manual cross-group moves and auto-balance groups"
+                      >
+                        Rebalance Groups
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  {filteredDivisionsList.length > 0 && filteredDivisionsList.length < totalDivCount && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+                      onClick={handleDownloadFilteredBracketsPdf}
+                      disabled={!!pdfExportMode}
+                      title="Download all currently filtered divisions / categories / gender brackets in one PDF"
+                    >
+                      {pdfExportMode === 'filtered'
+                        ? 'Building Filtered PDF...'
+                        : `Download Filtered PDF (${filteredDivisionsList.length})`}
                     </button>
                   )}
-                </div>
-              )}
-
-              <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                {filteredDivisionsList.length > 0 && filteredDivisionsList.length < totalDivCount && (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
-                    onClick={handleDownloadFilteredBracketsPdf}
-                    disabled={!!pdfExportMode}
-                    title="Download all currently filtered divisions / categories / gender brackets in one PDF"
+                    onClick={handleDownloadAllBracketsPdf}
+                    disabled={totalDivCount === 0 || !!pdfExportMode}
+                    title="Download all divisions & single-athlete categories in one PDF"
                   >
-                    {pdfExportMode === 'filtered'
-                      ? 'Building Filtered PDF...'
-                      : `Download Filtered PDF (${filteredDivisionsList.length})`}
+                    {pdfExportMode === 'all' ? 'Building PDF...' : `Download All PDF (${totalDivCount})`}
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleDownloadAllBracketsPdf}
-                  disabled={totalDivCount === 0 || !!pdfExportMode}
-                  title="Download all divisions & single-athlete categories in one PDF"
-                >
-                  {pdfExportMode === 'all' ? 'Building PDF...' : `Download All PDF (${totalDivCount})`}
-                </button>
-              </div>
-            </div>
-
-            {isMultiGroupViewing ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-                <div
-                  className="no-print"
-                  style={{
-                    padding: '0.65rem 0.9rem',
-                    borderRadius: '8px',
-                    backgroundColor: '#f8fafc',
-                    border: '1px solid var(--border-color)',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '0.6rem',
-                    fontSize: '0.82rem',
-                    color: 'var(--text-muted)'
-                  }}
-                >
-                  <span>
-                    <strong>All {activeSiblingGroups.length} Pools Shown Together:</strong> Drag any athlete onto an opponent in another group to swap pools, or drop onto a group header to move into an open slot (max 4 per pool).
-                  </span>
-                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                    {activeSiblingGroups.map(grp => (
-                      <a
-                        key={grp.id}
-                        href={`#group-panel-${grp.id}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          setSelectedDivisionId(grp.id);
-                          const el = document.getElementById(`group-panel-${grp.id}`);
-                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }}
-                        className={`btn btn-sm ${grp.id === selectedDivisionId ? 'btn-primary' : 'btn-secondary'}`}
-                        style={{ padding: '0.2rem 0.6rem', fontSize: '0.75rem', textDecoration: 'none' }}
-                      >
-                        Group {grp.groupIndex} ({grp.count})
-                      </a>
-                    ))}
-                  </div>
                 </div>
+              </div>
 
-                {activeSiblingGroups.map(grp => {
-                  const grpRounds = brackets[grp.id];
-                  const isDropHovered = dragTargetGroupId === grp.id;
-                  return (
-                    <div
-                      key={grp.id}
-                      id={`group-panel-${grp.id}`}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        if (dragTargetGroupId !== grp.id) setDragTargetGroupId(grp.id);
-                      }}
-                      onDragLeave={(e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget)) {
-                          setDragTargetGroupId('');
-                        }
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setDragTargetGroupId('');
-                        try {
-                          const dataStr = e.dataTransfer.getData('application/json');
-                          if (!dataStr) return;
-                          const parsed = JSON.parse(dataStr);
-                          if (parsed.competitorId && parsed.divisionId && parsed.divisionId !== grp.id) {
-                            handleCrossGroupDrop({
-                              sourceDivisionId: parsed.divisionId,
-                              sourceCompetitorId: parsed.competitorId,
-                              targetDivisionId: grp.id,
-                              targetCompetitorId: null
-                            });
-                          }
-                        } catch {
-                          // ignore invalid drop payload
-                        }
-                      }}
-                      style={{
-                        border: isDropHovered
-                          ? '2px dashed #2563eb'
-                          : grp.id === selectedDivisionId
-                            ? '2px solid #93c5fd'
-                            : '1px solid var(--border-color)',
-                        borderRadius: '10px',
-                        padding: '0.9rem',
-                        backgroundColor: isDropHovered ? '#eff6ff' : '#ffffff',
-                        transition: 'border-color 0.15s ease, background-color 0.15s ease',
-                        pageBreakAfter: 'always'
-                      }}
-                    >
+              {isMultiGroupViewing ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                  <div
+                    className="no-print"
+                    style={{
+                      padding: '0.65rem 0.9rem',
+                      borderRadius: '8px',
+                      backgroundColor: '#f8fafc',
+                      border: '1px solid var(--border-color)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.6rem',
+                      fontSize: '0.82rem',
+                      color: 'var(--text-muted)'
+                    }}
+                  >
+                    <span>
+                      <strong>All {activeSiblingGroups.length} Pools Shown Together:</strong> Drag any athlete onto an opponent in another group to swap pools, or drop onto a group header to move into an open slot (max 4 per pool).
+                    </span>
+                    <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      {activeSiblingGroups.map(grp => (
+                        <a
+                          key={grp.id}
+                          href={`#group-panel-${grp.id}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setSelectedDivisionId(grp.id);
+                            const el = document.getElementById(`group-panel-${grp.id}`);
+                            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          className={`btn btn-sm ${grp.id === selectedDivisionId ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ padding: '0.2rem 0.6rem', fontSize: '0.75rem', textDecoration: 'none' }}
+                        >
+                          Group {grp.groupIndex} ({grp.count})
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+
+                  {activeSiblingGroups.map(grp => {
+                    const grpRounds = brackets[grp.id];
+                    const isDropHovered = dragTargetGroupId === grp.id;
+                    return (
                       <div
-                        className="no-print"
+                        key={grp.id}
+                        id={`group-panel-${grp.id}`}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragTargetGroupId !== grp.id) setDragTargetGroupId(grp.id);
+                        }}
+                        onDragLeave={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget)) {
+                            setDragTargetGroupId('');
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragTargetGroupId('');
+                          try {
+                            const dataStr = e.dataTransfer.getData('application/json');
+                            if (!dataStr) return;
+                            const parsed = JSON.parse(dataStr);
+                            if (parsed.competitorId && parsed.divisionId && parsed.divisionId !== grp.id) {
+                              handleCrossGroupDrop({
+                                sourceDivisionId: parsed.divisionId,
+                                sourceCompetitorId: parsed.competitorId,
+                                targetDivisionId: grp.id,
+                                targetCompetitorId: null
+                              });
+                            }
+                          } catch {
+                            // ignore invalid drop payload
+                          }
+                        }}
                         style={{
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '0.6rem',
-                          marginBottom: '0.65rem',
-                          paddingBottom: '0.55rem',
-                          borderBottom: '1px solid var(--border-color)'
+                          border: isDropHovered
+                            ? '2px dashed #2563eb'
+                            : grp.id === selectedDivisionId
+                              ? '2px solid #93c5fd'
+                              : '1px solid var(--border-color)',
+                          borderRadius: '10px',
+                          padding: '0.9rem',
+                          backgroundColor: isDropHovered ? '#eff6ff' : '#ffffff',
+                          transition: 'border-color 0.15s ease, background-color 0.15s ease',
+                          pageBreakAfter: 'always'
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                          <span className="badge badge-blue" style={{ fontSize: '0.8rem', padding: '0.25rem 0.6rem' }}>
-                            Group {grp.groupIndex}
-                          </span>
-                          <strong style={{ fontSize: '0.95rem', color: 'var(--text-main)' }}>{grp.name}</strong>
-                          <span className={`badge ${grp.count < 4 ? 'badge-green' : 'badge-gray'}`}>
-                            {grp.count} / 4 Athletes
-                          </span>
-                          {grp.count < 4 && (
-                            <span style={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 600 }}>
-                              • Open drop slot
+                        <div
+                          className="no-print"
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.6rem',
+                            marginBottom: '0.65rem',
+                            paddingBottom: '0.55rem',
+                            borderBottom: '1px solid var(--border-color)'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <span className="badge badge-blue" style={{ fontSize: '0.8rem', padding: '0.25rem 0.6rem' }}>
+                              Group {grp.groupIndex}
                             </span>
-                          )}
+                            <strong style={{ fontSize: '0.95rem', color: 'var(--text-main)' }}>{grp.name}</strong>
+                            <span className={`badge ${grp.count < 4 ? 'badge-green' : 'badge-gray'}`}>
+                              {grp.count} / 4 Athletes
+                            </span>
+                            {grp.count < 4 && (
+                              <span style={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 600 }}>
+                                • Open drop slot
+                              </span>
+                            )}
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            <select
+                              className="form-control"
+                              style={{ width: 'auto', minWidth: '105px', fontSize: '0.8rem', padding: '0.25rem 0.45rem' }}
+                              value={divisionCourts[grp.id] || ''}
+                              onChange={(e) => handleAssignCourt(grp.id, e.target.value)}
+                            >
+                              <option value="">Unassigned</option>
+                              {Array.from({ length: totalCourts }, (_, i) => i + 1).map(cNum => (
+                                <option key={cNum} value={cNum}>Court {cNum}</option>
+                              ))}
+                            </select>
+
+                            {!grpRounds && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
+                                  onClick={() => setAddPlayersModalDivId(grp.id)}
+                                >
+                                  + Add Player
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
+                                  onClick={() => setManagePlayersModalDivId(grp.id)}
+                                >
+                                  Delete / Place
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  onClick={() => handleGenerateBracket(grp.id)}
+                                  disabled={grp.count < 1}
+                                >
+                                  Generate Bracket
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                          <select
-                            className="form-control"
-                            style={{ width: 'auto', minWidth: '105px', fontSize: '0.8rem', padding: '0.25rem 0.45rem' }}
-                            value={divisionCourts[grp.id] || ''}
-                            onChange={(e) => handleAssignCourt(grp.id, e.target.value)}
-                          >
-                            <option value="">Unassigned</option>
-                            {Array.from({ length: totalCourts }, (_, i) => i + 1).map(cNum => (
-                              <option key={cNum} value={cNum}>Court {cNum}</option>
-                            ))}
-                          </select>
-
-                          {!grpRounds && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
-                                onClick={() => setAddPlayersModalDivId(grp.id)}
-                              >
-                                + Add Player
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                style={{ borderColor: '#2563eb', color: '#1d4ed8', backgroundColor: '#eff6ff' }}
-                                onClick={() => setManagePlayersModalDivId(grp.id)}
-                              >
-                                Delete / Place
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                onClick={() => handleGenerateBracket(grp.id)}
-                                disabled={grp.count < 1}
-                              >
-                                Generate Bracket
-                              </button>
-                            </>
-                          )}
-                        </div>
+                        {grpRounds ? (
+                          <BracketView
+                            divisionId={grp.id}
+                            divisionName={grp.name}
+                            courtNo={divisionCourts[grp.id]}
+                            rounds={grpRounds}
+                            event={grp.event}
+                            categoryType={grp.categoryType}
+                            competitorsCount={grp.count}
+                            setBrackets={setBrackets}
+                            onRegenerate={() => handleGenerateBracket(grp.id)}
+                            onOpenAddPlayers={() => setAddPlayersModalDivId(grp.id)}
+                            onOpenManagePlayers={() => setManagePlayersModalDivId(grp.id)}
+                            onCrossDivisionDrop={handleCrossGroupDrop}
+                            hideHeaderTitle={true}
+                          />
+                        ) : (
+                          <div style={{ textAlign: 'center', padding: '1.75rem', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                            No bracket generated for Group {grp.groupIndex} yet ({grp.count} {grp.count === 1 ? 'athlete' : 'athletes'}: {grp.competitors.map(c => c.name).join(', ')}).
+                          </div>
+                        )}
                       </div>
-
-                      {grpRounds ? (
-                        <BracketView
-                          divisionId={grp.id}
-                          divisionName={grp.name}
-                          courtNo={divisionCourts[grp.id]}
-                          rounds={grpRounds}
-                          event={grp.event}
-                          categoryType={grp.categoryType}
-                          competitorsCount={grp.count}
-                          setBrackets={setBrackets}
-                          onRegenerate={() => handleGenerateBracket(grp.id)}
-                          onOpenAddPlayers={() => setAddPlayersModalDivId(grp.id)}
-                          onOpenManagePlayers={() => setManagePlayersModalDivId(grp.id)}
-                          onCrossDivisionDrop={handleCrossGroupDrop}
-                          hideHeaderTitle={true}
-                        />
-                      ) : (
-                        <div style={{ textAlign: 'center', padding: '1.75rem', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                          No bracket generated for Group {grp.groupIndex} yet ({grp.count} {grp.count === 1 ? 'athlete' : 'athletes'}: {grp.competitors.map(c => c.name).join(', ')}).
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : selectedDivisionId && brackets[selectedDivisionId] ? (
-              <BracketView
-                divisionId={selectedDivisionId}
-                divisionName={divisions[selectedDivisionId]?.name}
-                courtNo={divisionCourts[selectedDivisionId]}
-                rounds={brackets[selectedDivisionId]}
-                event={divisions[selectedDivisionId]?.event}
-                categoryType={divisions[selectedDivisionId]?.categoryType}
-                competitorsCount={divisions[selectedDivisionId]?.count}
-                setBrackets={setBrackets}
-                onRegenerate={() => handleGenerateBracket(selectedDivisionId)}
-                onOpenAddPlayers={() => setAddPlayersModalDivId(selectedDivisionId)}
-                onOpenManagePlayers={() => setManagePlayersModalDivId(selectedDivisionId)}
-                onCrossDivisionDrop={handleCrossGroupDrop}
-              />
-            ) : (
-              <div style={{ textAlign: 'center', padding: '4rem', color: 'var(--text-muted)' }}>
-                {selectedDivisionId
-                  ? "This division has no generated bracket. Click 'Generate Bracket' above."
-                  : "Please select a division to view its bracket."}
-              </div>
-            )}
-          </div>
+                    );
+                  })}
+                </div>
+              ) : selectedDivisionId && brackets[selectedDivisionId] ? (
+                <BracketView
+                  divisionId={selectedDivisionId}
+                  divisionName={divisions[selectedDivisionId]?.name}
+                  courtNo={divisionCourts[selectedDivisionId]}
+                  rounds={brackets[selectedDivisionId]}
+                  event={divisions[selectedDivisionId]?.event}
+                  categoryType={divisions[selectedDivisionId]?.categoryType}
+                  competitorsCount={divisions[selectedDivisionId]?.count}
+                  setBrackets={setBrackets}
+                  onRegenerate={() => handleGenerateBracket(selectedDivisionId)}
+                  onOpenAddPlayers={() => setAddPlayersModalDivId(selectedDivisionId)}
+                  onOpenManagePlayers={() => setManagePlayersModalDivId(selectedDivisionId)}
+                  onCrossDivisionDrop={handleCrossGroupDrop}
+                />
+              ) : (
+                <div style={{ textAlign: 'center', padding: '4rem', color: 'var(--text-muted)' }}>
+                  {selectedDivisionId
+                    ? "This division has no generated bracket. Click 'Generate Bracket' above."
+                    : "Please select a division to view its bracket."}
+                </div>
+              )}
+            </div>
           );
         })()}
 
@@ -2544,8 +2550,8 @@ function FixturesWorkspace({
           siblingGroups={
             tournamentMode === 'group4'
               ? Object.values(divisions)
-                  .filter(d => (d.baseDivId || d.id) === (divisions[managePlayersModalDivId].baseDivId || divisions[managePlayersModalDivId].id))
-                  .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1))
+                .filter(d => (d.baseDivId || d.id) === (divisions[managePlayersModalDivId].baseDivId || divisions[managePlayersModalDivId].id))
+                .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1))
               : []
           }
           onClose={() => setManagePlayersModalDivId('')}

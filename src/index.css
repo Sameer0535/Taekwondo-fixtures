@@ -722,6 +722,32 @@ body {
   -webkit-user-drag: element;
 }
 
+.match-competitor > * {
+  pointer-events: none;
+}
+
+.comp-flag-box img {
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.match-competitor.drag-over-slot {
+  background-color: #dbeafe !important;
+  outline: 2px dashed #2563eb;
+  outline-offset: -2px;
+}
+
+.match-competitor.shift-clickable-slot:hover {
+  background-color: #eef2ff;
+  cursor: pointer;
+}
+
+.match-competitor.shift-selected-slot {
+  background-color: #c7d2fe !important;
+  outline: 2px solid #4338ca;
+  outline-offset: -2px;
+}
+
 .draggable-comp[draggable="true"]:active,
 .standings-drop-row[draggable="true"]:active {
   cursor: grabbing;

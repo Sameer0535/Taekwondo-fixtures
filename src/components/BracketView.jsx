@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import MatchModal from './MatchModal';
 import kyorixLogo from '../assets/kyorix-logo.png';
-import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState, placeCompetitorInBracket, setManualPodiumSlot, applyManualPodiumPropagation } from '../utils/bracketBuilder';
+import { updateMatchScore, clearMatchScore, swapOrMoveCompetitorInBracket, setManualPodiumSlot } from '../utils/bracketBuilder';
 import {
   CARD_H,
   COL_W,
@@ -22,6 +22,10 @@ import {
 import { exportBracketSvg, exportBracketPdf } from '../utils/downloadUtils';
 import { nocToIso } from '../utils/countries';
 
+// Shared module-level payload fallback so HTML5 drag-and-drop works reliably across
+// CSS transforms, Chromium frames, and Group-4 pool brackets even when dataTransfer is restricted.
+let activeDragPayload = null;
+
 function BracketView({
   divisionId,
   divisionName,
@@ -40,10 +44,14 @@ function BracketView({
   const [selectedMatch, setSelectedMatch] = useState(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  // Hover Path Tracking & Podium Drag-Drop State
+  // Hover Path Tracking & Drag-Drop / Shift State
   const [hoveredCompetitorId, setHoveredCompetitorId] = useState(null);
   const [dragOverPodiumSlot, setDragOverPodiumSlot] = useState(null);
+  const [dragOverSlotKey, setDragOverSlotKey] = useState(null);
   const [isDraggingPlayer, setIsDraggingPlayer] = useState(false);
+  const [shiftMode, setShiftMode] = useState(false);
+  const [shiftSource, setShiftSource] = useState(null);
+  const dragStartRafRef = useRef(null);
 
   // Zoom & Pan State
   const [scale, setScale] = useState(1);
@@ -60,6 +68,8 @@ function BracketView({
   // Reset zoom & pan and automatically fit scale to device width
   useEffect(() => {
     setHoveredCompetitorId(null);
+    setShiftMode(false);
+    setShiftSource(null);
     setPosition({ x: 0, y: 0 });
     
     const screenWidth = window.innerWidth;
@@ -212,33 +222,71 @@ function BracketView({
   };
 
   // Drag and Drop Player Seeding Swap & Standings Handlers
-  const isBracketStarted = rounds.some(round =>
-    round.some(m => m.status === 'completed' && !m.isSingleCompetitor && m.winType !== 'BYE' && !m.isPodiumPlaced)
-  );
-  const isDragEnabled = !isBracketStarted;
-
   const handleDragStart = (e, competitorId, compObj = null, sourcePodiumSlot = null) => {
-    setIsDraggingPlayer(true);
-    const payloadStr = JSON.stringify({
+    e.stopPropagation();
+    const payloadObj = {
       competitorId,
       competitor: compObj || null,
       divisionId,
       sourcePodiumSlot: sourcePodiumSlot || null
+    };
+    activeDragPayload = payloadObj;
+    const payloadStr = JSON.stringify(payloadObj);
+    try {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", payloadStr);
+      e.dataTransfer.setData("application/json", payloadStr);
+    } catch {
+      // ignore if restricted; activeDragPayload fallback handles drop
+    }
+    if (dragStartRafRef.current) cancelAnimationFrame(dragStartRafRef.current);
+    dragStartRafRef.current = requestAnimationFrame(() => {
+      setIsDraggingPlayer(true);
     });
-    e.dataTransfer.setData("application/json", payloadStr);
-    e.dataTransfer.setData("text/plain", payloadStr);
-    e.dataTransfer.effectAllowed = "move";
   };
 
   const handleDragEnd = () => {
+    if (dragStartRafRef.current) {
+      cancelAnimationFrame(dragStartRafRef.current);
+      dragStartRafRef.current = null;
+    }
+    activeDragPayload = null;
     setIsDraggingPlayer(false);
     setDragOverPodiumSlot(null);
+    setDragOverSlotKey(null);
   };
 
-  const handleDragOver = (e) => {
-    if (!isDragEnabled) return;
+  const readDragPayload = (e) => {
+    try {
+      const raw = e.dataTransfer?.getData("application/json") || e.dataTransfer?.getData("text/plain");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // fall back to in-memory payload
+    }
+    return activeDragPayload;
+  };
+
+  const handleSlotDragOver = (e, slotKey) => {
     e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = "move";
+    }
+    if (dragOverSlotKey !== slotKey) {
+      setDragOverSlotKey(slotKey);
+    }
+  };
+
+  const handleSlotDragLeave = (e, slotKey) => {
+    if (e.currentTarget && e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) {
+      return;
+    }
+    if (dragOverSlotKey === slotKey) {
+      setDragOverSlotKey(null);
+    }
   };
 
   const resolveCompetitorFromRounds = (roundsList, compId) => {
@@ -255,7 +303,9 @@ function BracketView({
   const handlePodiumDragOver = (e, slotKey) => {
     e.preventDefault();
     e.stopPropagation();
-    e.dataTransfer.dropEffect = "move";
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = "move";
+    }
     if (dragOverPodiumSlot !== slotKey) {
       setDragOverPodiumSlot(slotKey);
     }
@@ -264,13 +314,11 @@ function BracketView({
   const handlePodiumDrop = (e, targetSlotKey, targetCurrentComp = null) => {
     e.preventDefault();
     e.stopPropagation();
-    setDragOverPodiumSlot(null);
-    setIsDraggingPlayer(false);
+    const parsed = readDragPayload(e);
+    handleDragEnd();
 
     try {
-      const dataStr = e.dataTransfer.getData("application/json") || e.dataTransfer.getData("text/plain");
-      if (!dataStr) return;
-      const parsed = JSON.parse(dataStr);
+      if (!parsed) return;
       const sourceCompetitorId = parsed.competitorId;
       const sourceDivisionId = parsed.divisionId || divisionId;
       const sourcePodiumSlot = parsed.sourcePodiumSlot || null;
@@ -315,12 +363,11 @@ function BracketView({
   const handleDrop = (e, targetCompetitorId, targetMatchId = null, targetSide = null) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!isDragEnabled) return;
+    const parsed = readDragPayload(e);
+    handleDragEnd();
 
     try {
-      const dataStr = e.dataTransfer.getData("application/json") || e.dataTransfer.getData("text/plain");
-      if (!dataStr) return;
-      const parsed = JSON.parse(dataStr);
+      if (!parsed) return;
       const sourceCompetitorId = parsed.competitorId;
       const sourceDivisionId = parsed.divisionId || divisionId;
 
@@ -340,64 +387,71 @@ function BracketView({
         return;
       }
 
-      if (sourceCompetitorId === targetCompetitorId) return;
+      if (targetCompetitorId && sourceCompetitorId === targetCompetitorId) return;
 
-      setBrackets(prev => {
-        const currentRounds = prev[divisionId];
-        if (!currentRounds) return prev;
-
-        if (!targetCompetitorId && targetMatchId && targetSide) {
-          const placed = placeCompetitorInBracket(currentRounds, sourceCompetitorId, targetMatchId, targetSide);
-          if (!placed.ok) return prev;
-          return {
-            ...prev,
-            [divisionId]: placed.rounds
-          };
-        }
-
-        const clonedRounds = JSON.parse(JSON.stringify(currentRounds));
-        const round0 = clonedRounds[0];
-
-        const findSlot = (compId) => {
-          for (const m of round0) {
-            if (m.p1 && m.p1.id === compId) {
-              return { match: m, key: 'p1' };
-            }
-            if (m.p2 && m.p2.id === compId) {
-              return { match: m, key: 'p2' };
-            }
-          }
-          return null;
-        };
-
-        const sourceSlot = findSlot(sourceCompetitorId);
-        const targetSlot = findSlot(targetCompetitorId);
-
-        if (!sourceSlot || !targetSlot) return prev;
-
-        const sourcePlayer = sourceSlot.match[sourceSlot.key];
-        const targetPlayer = targetSlot.match[targetSlot.key];
-
-        sourceSlot.match[sourceSlot.key] = targetPlayer;
-        targetSlot.match[targetSlot.key] = sourcePlayer;
-
-        rebuildBracketState(clonedRounds);
-        assignActiveMatchNumbers(clonedRounds);
-        if (clonedRounds[0]?.[0]?.manualPodium) {
-          applyManualPodiumPropagation(clonedRounds);
-        }
-
-        if (clonedRounds[0]?.[0]) {
-          clonedRounds[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-        }
-
-        return {
-          ...prev,
-          [divisionId]: clonedRounds
-        };
-      });
+      applyBracketSlotShift(sourceCompetitorId, targetCompetitorId || null, targetMatchId, targetSide);
     } catch (err) {
       console.error("Drag and drop swap failed", err);
+    }
+  };
+
+  const applyBracketSlotShift = (sourceCompetitorId, targetCompetitorId, targetMatchId, targetSide) => {
+    let res = swapOrMoveCompetitorInBracket(
+      rounds,
+      sourceCompetitorId,
+      targetCompetitorId || null,
+      targetMatchId,
+      targetSide,
+      { allowResetCompleted: false }
+    );
+
+    if (res.needsConfirm) {
+      if (!window.confirm(`${res.error}\n\nContinue and reset that match result?`)) {
+        return false;
+      }
+      res = swapOrMoveCompetitorInBracket(
+        rounds,
+        sourceCompetitorId,
+        targetCompetitorId || null,
+        targetMatchId,
+        targetSide,
+        { allowResetCompleted: true }
+      );
+    }
+
+    if (!res.ok) {
+      if (res.error) alert(res.error);
+      return false;
+    }
+
+    if (res.rounds && res.rounds !== rounds) {
+      setBrackets(prev => ({
+        ...prev,
+        [divisionId]: res.rounds
+      }));
+    }
+    return true;
+  };
+
+  const handleShiftSlotClick = (e, comp, matchId, side) => {
+    if (!shiftMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!shiftSource) {
+      if (!comp) return;
+      setShiftSource({ id: comp.id, name: comp.name });
+      return;
+    }
+
+    if (comp && comp.id === shiftSource.id) {
+      setShiftSource(null);
+      return;
+    }
+
+    const moved = applyBracketSlotShift(shiftSource.id, comp?.id || null, matchId, side);
+    if (moved) {
+      setShiftSource(null);
     }
   };
 
@@ -541,6 +595,20 @@ function BracketView({
               Delete / Place
             </button>
           )}
+          <button
+            type="button"
+            className={`btn btn-sm ${shiftMode ? 'btn-primary' : 'btn-secondary'}`}
+            style={shiftMode ? { boxShadow: '0 0 0 2px rgba(79, 70, 229, 0.25)' } : { borderColor: '#6366f1', color: '#4338ca', backgroundColor: '#eef2ff' }}
+            onClick={() => {
+              setShiftMode(prev => !prev);
+              setShiftSource(null);
+            }}
+            title="Click two players (or a player and an open slot) to swap/shift without dragging"
+          >
+            {shiftMode
+              ? (shiftSource ? `Moving: ${shiftSource.name} (Click Target)` : 'Shift Mode: Pick Player')
+              : 'Shift / Swap'}
+          </button>
           {onRegenerate && (
             <button className="btn btn-secondary btn-sm" onClick={onRegenerate} title="Re-shuffle bracket and separate same-academy players">
               Regenerate / Shuffle
@@ -696,9 +764,10 @@ function BracketView({
                     <div 
                       className={`match-card ${hasHoveredComp ? 'path-highlighted' : ''}`}
                       onClick={() => {
+                        if (shiftMode) return;
                         setSelectedMatch(match);
                       }}
-                      title={getMatchTooltip(match)}
+                      title={shiftMode ? 'Click an athlete or open slot to shift/swap' : getMatchTooltip(match)}
                     >
                       {/* Top label: Match Number + Round Name */}
                       <div className="match-info-bar">
@@ -713,14 +782,17 @@ function BracketView({
                       <>
                         {/* Blue Corner Row */}
                         <div 
-                          className={`${getCompetitorClass(match, match.p1, 'blue')} ${match.p1 !== null ? 'draggable-comp' : ''}`}
+                          className={`${getCompetitorClass(match, match.p1, 'blue')} ${match.p1 !== null ? 'draggable-comp' : ''} ${dragOverSlotKey === `${match.id}|p1` ? 'drag-over-slot' : ''} ${shiftMode && shiftSource?.id && match.p1?.id === shiftSource.id ? 'shift-selected-slot' : ''} ${shiftMode ? 'shift-clickable-slot' : ''}`}
+                          onClick={shiftMode ? (e) => handleShiftSlotClick(e, match.p1, match.id, 'p1') : undefined}
                           onMouseEnter={() => match.p1 && setHoveredCompetitorId(match.p1.id)}
                           onMouseLeave={() => setHoveredCompetitorId(null)}
                           draggable={match.p1 !== null}
                           onDragStart={match.p1 !== null ? (e) => handleDragStart(e, match.p1.id, match.p1) : undefined}
                           onDragEnd={match.p1 !== null ? handleDragEnd : undefined}
-                          onDragOver={isDragEnabled && (match.p1 !== null || rIndex === 0) ? handleDragOver : undefined}
-                          onDrop={isDragEnabled && (match.p1 !== null || rIndex === 0) ? (e) => handleDrop(e, match.p1?.id || null, match.id, 'p1') : undefined}
+                          onDragEnter={(e) => handleSlotDragOver(e, `${match.id}|p1`)}
+                          onDragOver={(e) => handleSlotDragOver(e, `${match.id}|p1`)}
+                          onDragLeave={(e) => handleSlotDragLeave(e, `${match.id}|p1`)}
+                          onDrop={(e) => handleDrop(e, match.p1?.id || null, match.id, 'p1')}
                         >
                           <div className="comp-bar blue-bar"></div>
                           
@@ -736,6 +808,7 @@ function BracketView({
                               <img 
                                 src={`https://flagcdn.com/w40/${flagCodeP1}.png`} 
                                 alt={flagCodeP1.toUpperCase()} 
+                                draggable={false}
                                 style={{ width: '18px', height: '12px', display: 'block', borderRadius: '1px', objectFit: 'cover' }}
                               />
                             </div>
@@ -748,14 +821,17 @@ function BracketView({
 
                         {/* Red Corner Row */}
                         <div 
-                          className={`${getCompetitorClass(match, match.p2, 'red')} ${match.p2 !== null ? 'draggable-comp' : ''}`}
+                          className={`${getCompetitorClass(match, match.p2, 'red')} ${match.p2 !== null ? 'draggable-comp' : ''} ${dragOverSlotKey === `${match.id}|p2` ? 'drag-over-slot' : ''} ${shiftMode && shiftSource?.id && match.p2?.id === shiftSource.id ? 'shift-selected-slot' : ''} ${shiftMode ? 'shift-clickable-slot' : ''}`}
+                          onClick={shiftMode ? (e) => handleShiftSlotClick(e, match.p2, match.id, 'p2') : undefined}
                           onMouseEnter={() => match.p2 && setHoveredCompetitorId(match.p2.id)}
                           onMouseLeave={() => setHoveredCompetitorId(null)}
                           draggable={match.p2 !== null}
                           onDragStart={match.p2 !== null ? (e) => handleDragStart(e, match.p2.id, match.p2) : undefined}
                           onDragEnd={match.p2 !== null ? handleDragEnd : undefined}
-                          onDragOver={isDragEnabled && (match.p2 !== null || rIndex === 0) ? handleDragOver : undefined}
-                          onDrop={isDragEnabled && (match.p2 !== null || rIndex === 0) ? (e) => handleDrop(e, match.p2?.id || null, match.id, 'p2') : undefined}
+                          onDragEnter={(e) => handleSlotDragOver(e, `${match.id}|p2`)}
+                          onDragOver={(e) => handleSlotDragOver(e, `${match.id}|p2`)}
+                          onDragLeave={(e) => handleSlotDragLeave(e, `${match.id}|p2`)}
+                          onDrop={(e) => handleDrop(e, match.p2?.id || null, match.id, 'p2')}
                         >
                           <div className="comp-bar red-bar"></div>
                           
@@ -771,6 +847,7 @@ function BracketView({
                               <img 
                                 src={`https://flagcdn.com/w40/${flagCodeP2}.png`} 
                                 alt={flagCodeP2.toUpperCase()} 
+                                draggable={false}
                                 style={{ width: '18px', height: '12px', display: 'block', borderRadius: '1px', objectFit: 'cover' }}
                               />
                             </div>

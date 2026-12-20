@@ -596,6 +596,11 @@ export function mergeDivisionRounds(aRounds, bRounds, aTs = 0, bTs = 0) {
         base[r][m].winType = chosen.winType ?? null;
         base[r][m].roundScores = chosen.roundScores ?? null;
         base[r][m].status = chosen.status || 'pending';
+        if (chosen.isPodiumPlaced) {
+          base[r][m].isPodiumPlaced = true;
+        } else {
+          delete base[r][m].isPodiumPlaced;
+        }
         if (chosen.updatedAt) base[r][m].updatedAt = chosen.updatedAt;
       }
     }
@@ -626,7 +631,7 @@ export function mergeDivisionRounds(aRounds, bRounds, aTs = 0, bTs = 0) {
 export function hasRealCompletedMatches(rounds) {
   if (!Array.isArray(rounds)) return false;
   return rounds.some(round =>
-    Array.isArray(round) && round.some(m => m && m.status === 'completed' && !m.isSingleCompetitor && !m.isPodiumPlaced)
+    Array.isArray(round) && round.some(m => isRealScoredMatch(m))
   );
 }
 
@@ -706,22 +711,66 @@ export function insertCompetitorsIntoBracket(existingRounds, existingComps, adde
   return { rounds: cloned, mode: 'slotted' };
 }
 
+function isRealScoredMatch(match) {
+  return Boolean(
+    match &&
+    match.status === 'completed' &&
+    !match.isSingleCompetitor &&
+    match.winType !== 'BYE' &&
+    !match.isPodiumPlaced
+  );
+}
+
+function getBranchCompletedMatches(rounds, r0MatchIdx) {
+  const locked = [];
+  if (!Array.isArray(rounds) || r0MatchIdx < 0) return locked;
+  let idx = r0MatchIdx;
+  for (let r = 0; r < rounds.length; r++) {
+    const m = rounds[r]?.[idx];
+    if (isRealScoredMatch(m)) {
+      locked.push({ r, mIdx: idx, match: m });
+    }
+    idx = Math.floor(idx / 2);
+  }
+  return locked;
+}
+
+function resetBranchCompletedMatches(rounds, r0MatchIdx) {
+  if (!Array.isArray(rounds) || r0MatchIdx < 0) return;
+  const now = Date.now();
+  let idx = r0MatchIdx;
+  for (let r = 0; r < rounds.length; r++) {
+    const m = rounds[r]?.[idx];
+    if (m && isRealScoredMatch(m)) {
+      m.winnerId = null;
+      m.score1 = null;
+      m.score2 = null;
+      m.winType = null;
+      m.roundScores = null;
+      m.status = 'pending';
+      m.updatedAt = now;
+      delete m.isPodiumPlaced;
+    }
+    idx = Math.floor(idx / 2);
+  }
+}
+
 /**
  * Returns Round 1 slot metadata for placing/swapping athletes in the bracket UI.
  */
 export function getBracketSlotList(rounds) {
   if (!Array.isArray(rounds) || !Array.isArray(rounds[0])) return [];
   const round0 = rounds[0];
-  const round1 = rounds[1] || [];
   const slots = [];
 
   for (let mIdx = 0; mIdx < round0.length; mIdx++) {
     const match = round0[mIdx];
-    const nextMatch = round1[Math.floor(mIdx / 2)];
-    const isLocked = Boolean(
-      (match?.status === 'completed' && !match?.isSingleCompetitor) ||
-      nextMatch?.status === 'completed'
-    );
+    const branchLocked = getBranchCompletedMatches(rounds, mIdx);
+    const isLocked = branchLocked.length > 0;
+    const isWalkoverSlot = match?.status === 'walkover';
+    const matchLabel = isWalkoverSlot
+      ? `BYE Slot ${mIdx + 1}`
+      : `M${match.matchNo || mIdx + 1}`;
 
     ['p1', 'p2'].forEach((side, sIdx) => {
       slots.push({
@@ -729,6 +778,8 @@ export function getBracketSlotList(rounds) {
         matchId: match.id,
         matchIndex: mIdx,
         matchNo: match.matchNo || mIdx + 1,
+        matchLabel,
+        isWalkoverSlot,
         side,
         cornerLabel: side === 'p1' ? 'Blue (Top)' : 'Red (Bottom)',
         competitor: match[side] || null,
@@ -740,71 +791,168 @@ export function getBracketSlotList(rounds) {
 }
 
 /**
- * Places (or swaps) a competitor into a target Round 1 match slot cleanly.
+ * Swaps or moves a competitor cleanly into another slot or onto another athlete anywhere in the bracket.
+ * Checks only the affected branches for scored matches instead of locking the entire bracket.
  */
-export function placeCompetitorInBracket(existingRounds, competitorId, targetMatchId, targetSide) {
+export function swapOrMoveCompetitorInBracket(
+  existingRounds,
+  sourceCompetitorId,
+  targetCompetitorId = null,
+  targetMatchId = null,
+  targetSide = null,
+  { allowResetCompleted = false } = {}
+) {
   if (!Array.isArray(existingRounds) || !Array.isArray(existingRounds[0])) {
     return { ok: false, error: 'Bracket has no matches.' };
+  }
+  if (!sourceCompetitorId) {
+    return { ok: false, error: 'No source athlete provided.' };
+  }
+  if (targetCompetitorId && sourceCompetitorId === targetCompetitorId) {
+    return { ok: true, rounds: existingRounds };
   }
 
   const cloned = JSON.parse(JSON.stringify(existingRounds));
   const round0 = cloned[0];
-  const round1 = cloned[1] || [];
 
-  let sourceMatch = null;
-  let sourceSide = null;
-  let sourceMIdx = -1;
-  for (let i = 0; i < round0.length; i++) {
-    const m = round0[i];
-    if (m.p1?.id === competitorId) {
-      sourceMatch = m;
-      sourceSide = 'p1';
-      sourceMIdx = i;
-      break;
+  const findSlotByCompId = (compId) => {
+    if (!compId) return null;
+    for (let i = 0; i < round0.length; i++) {
+      const m = round0[i];
+      if (m.p1?.id === compId) return { mIdx: i, key: 'p1', match: m };
+      if (m.p2?.id === compId) return { mIdx: i, key: 'p2', match: m };
     }
-    if (m.p2?.id === competitorId) {
-      sourceMatch = m;
-      sourceSide = 'p2';
-      sourceMIdx = i;
-      break;
+    return null;
+  };
+
+  const sourceSlot = findSlotByCompId(sourceCompetitorId);
+  if (!sourceSlot) {
+    return { ok: false, error: 'Selected athlete was not found in this bracket.' };
+  }
+
+  let targetSlot = findSlotByCompId(targetCompetitorId);
+
+  // If dropping onto an empty/placeholder slot in Round 0 or a later round
+  if (!targetSlot && targetMatchId && (targetSide === 'p1' || targetSide === 'p2')) {
+    const r0DirectIdx = round0.findIndex(m => m.id === targetMatchId);
+    if (r0DirectIdx !== -1) {
+      targetSlot = { mIdx: r0DirectIdx, key: targetSide, match: round0[r0DirectIdx] };
+    } else {
+      // Check later rounds (e.g. W1/W2 Quarter-Final or Semifinal open feeder slot)
+      let foundRound = -1;
+      let foundMIdx = -1;
+      for (let r = 1; r < cloned.length; r++) {
+        const idx = cloned[r].findIndex(m => m.id === targetMatchId);
+        if (idx !== -1) {
+          foundRound = r;
+          foundMIdx = idx;
+          break;
+        }
+      }
+      if (foundRound !== -1) {
+        const branchSpan = Math.pow(2, foundRound);
+        const sideOffset = targetSide === 'p2' ? Math.pow(2, foundRound - 1) : 0;
+        const startMIdx = foundMIdx * branchSpan + sideOffset;
+        const endMIdx = Math.min(round0.length - 1, startMIdx + Math.pow(2, foundRound - 1) - 1);
+
+        // Prefer a completely empty Round 0 BYE match first, then any open single slot
+        let openCandidate = null;
+        for (let mIdx = startMIdx; mIdx <= endMIdx; mIdx++) {
+          const m = round0[mIdx];
+          if (m && !m.p1 && !m.p2) {
+            openCandidate = { mIdx, key: 'p1', match: m };
+            break;
+          }
+        }
+        if (!openCandidate) {
+          for (let mIdx = startMIdx; mIdx <= endMIdx; mIdx++) {
+            const m = round0[mIdx];
+            if (m && !m.p1) {
+              openCandidate = { mIdx, key: 'p1', match: m };
+              break;
+            }
+            if (m && !m.p2) {
+              openCandidate = { mIdx, key: 'p2', match: m };
+              break;
+            }
+          }
+        }
+        if (openCandidate) {
+          targetSlot = openCandidate;
+        } else {
+          return {
+            ok: false,
+            reason: 'subtree_full',
+            error: 'That branch already has athletes assigned in Round 1. Drop directly onto a player name to swap positions.'
+          };
+        }
+      }
     }
   }
 
-  if (!sourceMatch || !sourceSide) {
-    return { ok: false, error: 'Selected athlete was not found in Round 1.' };
+  if (!targetSlot) {
+    return { ok: false, error: 'Target slot not found.' };
   }
 
-  const targetMIdx = round0.findIndex(m => m.id === targetMatchId);
-  if (targetMIdx === -1 || (targetSide !== 'p1' && targetSide !== 'p2')) {
-    return { ok: false, error: 'Target match slot not found.' };
-  }
-
-  const targetMatch = round0[targetMIdx];
-  if (sourceMatch === targetMatch && sourceSide === targetSide) {
+  if (sourceSlot.mIdx === targetSlot.mIdx && sourceSlot.key === targetSlot.key) {
     return { ok: true, rounds: existingRounds };
   }
 
-  const srcLocked = (sourceMatch.status === 'completed' && !sourceMatch.isSingleCompetitor) ||
-    round1[Math.floor(sourceMIdx / 2)]?.status === 'completed';
-  const tgtLocked = (targetMatch.status === 'completed' && !targetMatch.isSingleCompetitor) ||
-    round1[Math.floor(targetMIdx / 2)]?.status === 'completed';
+  const branchLocked = [
+    ...getBranchCompletedMatches(cloned, sourceSlot.mIdx),
+    ...getBranchCompletedMatches(cloned, targetSlot.mIdx)
+  ];
 
-  if (srcLocked || tgtLocked) {
-    return { ok: false, error: 'Cannot move into or out of a slot whose match is already completed.' };
+  if (branchLocked.length > 0 && !allowResetCompleted) {
+    const matchLabels = [...new Set(branchLocked.map(x => `Match ${x.match.matchNo || x.mIdx + 1}`))];
+    return {
+      ok: false,
+      needsConfirm: true,
+      matchLabels,
+      error: `${matchLabels.join(', ')} already has a completed result. Moving this athlete will reset that match result.`
+    };
   }
 
-  const movingPlayer = sourceMatch[sourceSide];
-  const displacedPlayer = targetMatch[targetSide] || null;
-  targetMatch[targetSide] = movingPlayer;
-  sourceMatch[sourceSide] = displacedPlayer;
+  if (branchLocked.length > 0 && allowResetCompleted) {
+    resetBranchCompletedMatches(cloned, sourceSlot.mIdx);
+    resetBranchCompletedMatches(cloned, targetSlot.mIdx);
+  }
+
+  const movingPlayer = sourceSlot.match[sourceSlot.key];
+  const displacedPlayer = targetSlot.match[targetSlot.key] || null;
+  targetSlot.match[targetSlot.key] = movingPlayer;
+  sourceSlot.match[sourceSlot.key] = displacedPlayer;
 
   rebuildBracketState(cloned);
   assignActiveMatchNumbers(cloned);
+  if (cloned[0]?.[0]?.manualPodium) {
+    applyManualPodiumPropagation(cloned);
+  }
   if (cloned[0]?.[0]) {
     cloned[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   }
 
   return { ok: true, rounds: cloned };
+}
+
+/**
+ * Places (or swaps) a competitor into a target Round 1 match slot cleanly.
+ */
+export function placeCompetitorInBracket(
+  existingRounds,
+  competitorId,
+  targetMatchId,
+  targetSide,
+  options = {}
+) {
+  return swapOrMoveCompetitorInBracket(
+    existingRounds,
+    competitorId,
+    null,
+    targetMatchId,
+    targetSide,
+    options
+  );
 }
 
 /**
@@ -983,6 +1131,7 @@ export function applyManualPodiumPropagation(rounds) {
         m.winType = 'WIN';
         m.status = 'completed';
         m.isPodiumPlaced = true;
+        m.updatedAt = Date.now();
       }
     }
     rebuildBracketState(rounds);

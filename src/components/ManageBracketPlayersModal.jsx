@@ -137,7 +137,7 @@ function ManageBracketPlayersModal({
                         <strong style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{comp.name}</strong>
                         {currentSlot && (
                           <span className="badge badge-blue" style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem' }}>
-                            Match {currentSlot.matchNo} • {currentSlot.side === 'p1' ? 'Blue' : 'Red'}
+                            {currentSlot.isWalkoverSlot ? `BYE Slot ${currentSlot.matchIndex + 1}` : `Match ${currentSlot.matchNo}`} • {currentSlot.side === 'p1' ? 'Blue' : 'Red'}
                           </span>
                         )}
                       </div>
@@ -153,7 +153,6 @@ function ManageBracketPlayersModal({
                             className="form-control"
                             style={{ width: 'auto', minWidth: '165px', maxWidth: '220px', fontSize: '0.76rem', padding: '0.25rem 0.45rem' }}
                             value={selectVal}
-                            disabled={currentSlot?.isLocked}
                             onChange={(e) => setSelectedTargets(prev => ({ ...prev, [comp.id]: e.target.value }))}
                           >
                             {slots.map(s => {
@@ -162,8 +161,8 @@ function ManageBracketPlayersModal({
                                 ? (s.competitor.id === comp.id ? '(Current)' : `Swap w/ ${s.competitor.name}`)
                                 : '(Open Slot)';
                               return (
-                                <option key={val} value={val} disabled={s.isLocked}>
-                                  M{s.matchNo} {s.side === 'p1' ? 'Blue' : 'Red'} — {occupant}
+                                <option key={val} value={val}>
+                                  {s.matchLabel || `M${s.matchNo}`} {s.side === 'p1' ? 'Blue' : 'Red'} — {occupant}
                                 </option>
                               );
                             })}
@@ -172,7 +171,7 @@ function ManageBracketPlayersModal({
                             type="button"
                             className="btn btn-secondary btn-sm"
                             style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
-                            disabled={currentSlot?.isLocked || !selectVal || selectVal === currentSlotValue}
+                            disabled={!selectVal || selectVal === currentSlotValue}
                             onClick={() => handlePlace(comp.id)}
                             title="Place athlete into selected bracket slot"
                           >
