@@ -1,4 +1,4 @@
-import { assignActiveMatchNumbers } from './bracketBuilder.js';
+import { assignActiveMatchNumbers, applyManualPodiumPropagation } from './bracketBuilder.js';
 
 // Interactive & vector layout constants
 export const CARD_H = 100;
@@ -129,7 +129,11 @@ export function computeBracketLayout(rounds) {
   }
 
   const cloned = JSON.parse(JSON.stringify(rounds));
-  assignActiveMatchNumbers(cloned);
+  if (cloned[0]?.[0]?.manualPodium) {
+    applyManualPodiumPropagation(cloned);
+  } else {
+    assignActiveMatchNumbers(cloned);
+  }
   const totalRounds = cloned.length;
 
   for (let m = 0; m < cloned[0].length; m++) {

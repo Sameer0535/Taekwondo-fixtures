@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import MatchModal from './MatchModal';
 import kyorixLogo from '../assets/kyorix-logo.png';
-import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState, placeCompetitorInBracket, setManualPodiumSlot } from '../utils/bracketBuilder';
+import { updateMatchScore, clearMatchScore, assignActiveMatchNumbers, rebuildBracketState, placeCompetitorInBracket, setManualPodiumSlot, applyManualPodiumPropagation } from '../utils/bracketBuilder';
 import {
   CARD_H,
   COL_W,
@@ -207,7 +207,7 @@ function BracketView({
 
   // Drag and Drop Player Seeding Swap & Standings Handlers
   const isBracketStarted = rounds.some(round =>
-    round.some(m => m.status === 'completed' && !m.isSingleCompetitor && m.winType !== 'BYE')
+    round.some(m => m.status === 'completed' && !m.isSingleCompetitor && m.winType !== 'BYE' && !m.isPodiumPlaced)
   );
   const isDragEnabled = !isBracketStarted;
 
@@ -375,6 +375,9 @@ function BracketView({
 
         rebuildBracketState(clonedRounds);
         assignActiveMatchNumbers(clonedRounds);
+        if (clonedRounds[0]?.[0]?.manualPodium) {
+          applyManualPodiumPropagation(clonedRounds);
+        }
 
         if (clonedRounds[0]?.[0]) {
           clonedRounds[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;

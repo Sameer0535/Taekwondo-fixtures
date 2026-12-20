@@ -331,6 +331,7 @@ export function updateMatchScore(rounds, matchId, winnerId, score1, score2, winT
   targetMatch.roundScores = roundScores;
   targetMatch.status = 'completed';
   targetMatch.updatedAt = Date.now();
+  delete targetMatch.isPodiumPlaced;
 
   // Clear subsequent path first (in case of score correction)
   clearSubsequentPath(newRounds, targetRoundIdx, targetMatchIdx);
@@ -366,6 +367,9 @@ export function clearMatchScore(rounds, matchId) {
 
   if (!targetMatch) return rounds;
 
+  const prevWinnerId = targetMatch.winnerId;
+  const wasPodiumPlaced = Boolean(targetMatch.isPodiumPlaced);
+
   targetMatch.winnerId = null;
   targetMatch.score1 = null;
   targetMatch.score2 = null;
@@ -373,6 +377,15 @@ export function clearMatchScore(rounds, matchId) {
   targetMatch.roundScores = null;
   targetMatch.status = 'pending';
   targetMatch.updatedAt = Date.now();
+  delete targetMatch.isPodiumPlaced;
+
+  if (wasPodiumPlaced && prevWinnerId && newRounds[0]?.[0]?.manualPodium) {
+    const mp = { ...newRounds[0][0].manualPodium, updatedAt: Date.now() };
+    for (const k of ['first', 'second', 'bronze1', 'bronze2']) {
+      if (mp[k]?.id === prevWinnerId) mp[k] = null;
+    }
+    newRounds[0][0].manualPodium = mp;
+  }
 
   clearSubsequentPath(newRounds, targetRoundIdx, targetMatchIdx);
   rebuildBracketState(newRounds);
@@ -599,6 +612,7 @@ export function mergeDivisionRounds(aRounds, bRounds, aTs = 0, bTs = 0) {
     const chosenMp = mpTsB > mpTsA ? mpB : mpA;
     if (base[0]?.[0] && chosenMp) {
       base[0][0].manualPodium = JSON.parse(JSON.stringify(chosenMp));
+      applyManualPodiumPropagation(base);
     }
   }
 
@@ -606,13 +620,13 @@ export function mergeDivisionRounds(aRounds, bRounds, aTs = 0, bTs = 0) {
 }
 
 /**
- * Returns true if any match (other than an unopposed single-athlete auto-BYE)
+ * Returns true if any match (other than an unopposed single-athlete auto-BYE or manual podium placement)
  * has already been scored/completed.
  */
 export function hasRealCompletedMatches(rounds) {
   if (!Array.isArray(rounds)) return false;
   return rounds.some(round =>
-    Array.isArray(round) && round.some(m => m && m.status === 'completed' && !m.isSingleCompetitor)
+    Array.isArray(round) && round.some(m => m && m.status === 'completed' && !m.isSingleCompetitor && !m.isPodiumPlaced)
   );
 }
 
@@ -882,8 +896,105 @@ function compactPodiumCompetitor(comp) {
 }
 
 /**
+ * Propagates winners from `rounds[0][0].manualPodium` (`first`, `second`, `bronze1`, `bronze2`)
+ * up through the bracket tree (`Match 1 -> Final`, etc.) without overwriting real scored matches.
+ */
+export function applyManualPodiumPropagation(rounds) {
+  if (!Array.isArray(rounds) || rounds.length === 0) return rounds;
+
+  // Reset matches previously populated strictly by manual podium placement
+  for (let r = 0; r < rounds.length; r++) {
+    for (const m of rounds[r]) {
+      if (m && m.isPodiumPlaced) {
+        m.winnerId = null;
+        m.winType = null;
+        m.score1 = null;
+        m.score2 = null;
+        m.status = 'pending';
+        delete m.isPodiumPlaced;
+      }
+    }
+  }
+
+  rebuildBracketState(rounds);
+
+  const mp = rounds[0]?.[0]?.manualPodium;
+  const R = rounds.length;
+  const priorityById = new Map();
+
+  if (mp?.bronze1?.id) {
+    priorityById.set(mp.bronze1.id, { prio: 1, maxWinRound: R - 3 });
+  }
+  if (mp?.bronze2?.id) {
+    priorityById.set(mp.bronze2.id, { prio: 1, maxWinRound: R - 3 });
+  }
+  if (mp?.second?.id) {
+    priorityById.set(mp.second.id, { prio: 2, maxWinRound: R - 2 });
+  }
+  if (mp?.first?.id) {
+    priorityById.set(mp.first.id, { prio: 3, maxWinRound: R - 1 });
+  }
+
+  if (priorityById.size === 0) {
+    assignActiveMatchNumbers(rounds);
+    return rounds;
+  }
+
+  const slots = [];
+  for (let i = 0; i < (rounds[0] || []).length; i++) {
+    slots.push(rounds[0][i]?.p1 || null);
+    slots.push(rounds[0][i]?.p2 || null);
+  }
+  const subtreeHasPlayer = (roundIdx, matchIdx) => {
+    if (roundIdx < 0) return false;
+    const rangeSize = Math.pow(2, roundIdx + 1);
+    const startIdx = matchIdx * rangeSize;
+    for (let i = startIdx; i < startIdx + rangeSize; i++) {
+      if (slots[i]) return true;
+    }
+    return false;
+  };
+
+  for (let r = 0; r < R; r++) {
+    const isFinalRound = r === R - 1;
+    for (let mIdx = 0; mIdx < rounds[r].length; mIdx++) {
+      const m = rounds[r][mIdx];
+      if (!m || m.status === 'walkover') continue;
+      if (m.status === 'completed' && !m.isPodiumPlaced) continue;
+
+      const info1 = m.p1?.id ? priorityById.get(m.p1.id) : null;
+      const info2 = m.p2?.id ? priorityById.get(m.p2.id) : null;
+
+      const p1Eligible = Boolean(info1 && info1.maxWinRound >= r);
+      const p2Eligible = Boolean(info2 && info2.maxWinRound >= r);
+
+      let chosenWinner = null;
+      if (p1Eligible && (!p2Eligible || info1.prio > info2.prio)) {
+        // In Final, complete once opponent is present (or opposite branch is empty)
+        const oppReady = Boolean(m.p2) || !isFinalRound || !subtreeHasPlayer(r - 1, mIdx * 2 + 1);
+        if (oppReady) chosenWinner = m.p1;
+      } else if (p2Eligible && (!p1Eligible || info2.prio > info1.prio)) {
+        const oppReady = Boolean(m.p1) || !isFinalRound || !subtreeHasPlayer(r - 1, mIdx * 2);
+        if (oppReady) chosenWinner = m.p2;
+      }
+
+      if (chosenWinner) {
+        m.winnerId = chosenWinner.id;
+        m.winType = 'WIN';
+        m.status = 'completed';
+        m.isPodiumPlaced = true;
+      }
+    }
+    rebuildBracketState(rounds);
+  }
+
+  assignActiveMatchNumbers(rounds);
+  return rounds;
+}
+
+/**
  * Sets or clears a manual podium slot (`first` | `second` | `bronze1` | `bronze2` | `'ALL'`)
- * on `rounds[0][0].manualPodium`, optionally swapping when dragged between podium slots.
+ * on `rounds[0][0].manualPodium` and updates bracket matches to match.
  */
 export function setManualPodiumSlot(
   rounds,
@@ -915,14 +1026,14 @@ export function setManualPodiumSlot(
       bronze2: null,
       updatedAt: now
     };
-    return cloned;
+    return applyManualPodiumPropagation(cloned);
   }
 
   if (sourcePodiumSlot && validSlots.includes(sourcePodiumSlot) && sourcePodiumSlot !== slotKey) {
     nextMp[slotKey] = compactPodiumCompetitor(competitorOrNull);
     nextMp[sourcePodiumSlot] = compactPodiumCompetitor(targetCurrentComp);
     cloned[0][0].manualPodium = nextMp;
-    return cloned;
+    return applyManualPodiumPropagation(cloned);
   }
 
   const packed = compactPodiumCompetitor(competitorOrNull);
@@ -935,7 +1046,7 @@ export function setManualPodiumSlot(
   }
   nextMp[slotKey] = packed;
   cloned[0][0].manualPodium = nextMp;
-  return cloned;
+  return applyManualPodiumPropagation(cloned);
 }
 
 /**
