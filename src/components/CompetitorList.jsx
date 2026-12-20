@@ -8,7 +8,151 @@ import {
   normalizeGenderLabel,
   normalizeAgeDivisionLabel
 } from '../data/tournamentCategories';
-import { exportCompetitorsCsv } from '../utils/downloadUtils';
+import {
+  exportCompetitorsCsv,
+  exportCompetitorsPdf,
+  exportCompetitorsWord
+} from '../utils/downloadUtils';
+import kyorixLogo from '../assets/kyorix-logo.png';
+
+function parseCsvLine(line) {
+  const cells = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseRegisteredCategoryString(str) {
+  const raw = String(str || '').trim();
+  if (!raw) return {};
+  const parts = raw.split(/\s+-\s+/).map(p => p.trim()).filter(Boolean);
+  const parsed = {};
+  if (parts[0]) {
+    const headMatch = parts[0].match(/^(.+?)\s*\((Regular|Freshers)\)$/i);
+    if (headMatch) {
+      parsed.event = headMatch[1].trim();
+      parsed.categoryType = headMatch[2].toLowerCase() === 'freshers' ? 'Freshers' : 'Regular';
+    }
+  }
+  if (parts.length >= 2) parsed.gender = normalizeGenderLabel(parts[1]);
+  if (parts.length >= 3) parsed.ageCategory = normalizeAgeDivisionLabel(parts[2]);
+  if (parts.length >= 4) parsed.weightClass = parts.slice(3).join(' - ');
+  return parsed;
+}
+
+function parseCompetitorImportLines(rawText, defaults) {
+  const cleaned = String(rawText || '').replace(/^\uFEFF/, '');
+  const lines = cleaned.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (lines.length === 0) return [];
+
+  const firstCells = parseCsvLine(lines[0]).map(c => c.toLowerCase());
+  const hasHeader = firstCells.some(c => c === 'name' || c === 'athlete name') &&
+    firstCells.some(c => c.includes('academy') || c.includes('club') || c.includes('weight') || c.includes('division') || c.includes('category'));
+
+  let headerIdx = null;
+  let startIdx = 0;
+  if (hasHeader) {
+    headerIdx = {
+      name: firstCells.findIndex(c => c === 'name' || c === 'athlete name'),
+      club: firstCells.findIndex(c => c.includes('academy') || c.includes('club')),
+      regCat: firstCells.findIndex(c => c === 'registered weight category'),
+      weight: firstCells.findIndex(c => c === 'weight / class' || c === 'weight class' || c === 'weight'),
+      event: firstCells.findIndex(c => c === 'event'),
+      tier: firstCells.findIndex(c => c === 'tier'),
+      sub: firstCells.findIndex(c => c === 'category / format' || c === 'category' || c === 'format'),
+      gender: firstCells.findIndex(c => c === 'gender'),
+      division: firstCells.findIndex(c => c === 'division' || c === 'age division'),
+      country: firstCells.findIndex(c => c === 'country' || c === 'noc'),
+      rank: firstCells.findIndex(c => c === 'rank'),
+      seed: firstCells.findIndex(c => c === 'seed')
+    };
+    startIdx = 1;
+  }
+
+  const imported = [];
+  for (let i = startIdx; i < lines.length; i++) {
+    const parts = parseCsvLine(lines[i]);
+    if (headerIdx) {
+      const compName = headerIdx.name >= 0 ? (parts[headerIdx.name] || '') : '';
+      if (!compName) continue;
+      const fallbackParsed = headerIdx.regCat >= 0 ? parseRegisteredCategoryString(parts[headerIdx.regCat]) : {};
+      const compClub = (headerIdx.club >= 0 ? parts[headerIdx.club] : '') || 'Independent';
+      const compEvent = (headerIdx.event >= 0 ? parts[headerIdx.event] : '') || fallbackParsed.event || defaults.event;
+      const compTier = (headerIdx.tier >= 0 ? parts[headerIdx.tier] : '') || fallbackParsed.categoryType || defaults.tier;
+      const compSub = (headerIdx.sub >= 0 ? parts[headerIdx.sub] : '') || defaults.subCategory;
+      const compGenderRaw = (headerIdx.gender >= 0 ? parts[headerIdx.gender] : '') || fallbackParsed.gender || defaults.gender;
+      const compAgeRaw = (headerIdx.division >= 0 ? parts[headerIdx.division] : '') || fallbackParsed.ageCategory || defaults.ageCategory;
+      const compWeight = (headerIdx.weight >= 0 ? parts[headerIdx.weight] : '') || fallbackParsed.weightClass || defaults.weightClass;
+      const compCountry = ((headerIdx.country >= 0 ? parts[headerIdx.country] : '') || 'IND').toUpperCase();
+      const compRank = headerIdx.rank >= 0 ? (parts[headerIdx.rank] || '') : '';
+      const rawSeed = headerIdx.seed >= 0 ? parts[headerIdx.seed] : '';
+      const compSeed = rawSeed !== '' && rawSeed !== undefined && !Number.isNaN(Number(rawSeed)) ? Number(rawSeed) : null;
+
+      imported.push({
+        id: 'c_' + Math.random().toString(36).slice(2, 11),
+        name: compName,
+        club: compClub,
+        gender: normalizeGenderLabel(compGenderRaw),
+        ageCategory: normalizeAgeDivisionLabel(compAgeRaw),
+        weightClass: compWeight,
+        country: compCountry || 'IND',
+        categoryType: compTier,
+        event: compEvent,
+        subCategory: compSub,
+        rank: compRank,
+        seed: compSeed
+      });
+    } else if (parts[0]) {
+      const compName = parts[0];
+      const compClub = parts[1] || 'Independent';
+      const compGender = parts.length >= 5 ? normalizeGenderLabel(parts[2]) : defaults.gender;
+      const compAgeCategory = parts.length >= 5 ? normalizeAgeDivisionLabel(parts[3]) : defaults.ageCategory;
+      const compWeightClass = parts.length >= 5 ? parts[4] : defaults.weightClass;
+      const compCountry = parts.length >= 6 && parts[5] ? parts[5].toUpperCase() : 'IND';
+      const compTier = parts.length >= 7 && parts[6] ? parts[6] : defaults.tier;
+      const compEvent = parts.length >= 8 && parts[7] ? parts[7] : defaults.event;
+
+      imported.push({
+        id: 'c_' + Math.random().toString(36).slice(2, 11),
+        name: compName,
+        club: compClub,
+        gender: compGender,
+        ageCategory: compAgeCategory,
+        weightClass: compWeightClass,
+        country: compCountry,
+        categoryType: compTier,
+        event: compEvent,
+        subCategory: defaults.subCategory,
+        rank: '',
+        seed: null
+      });
+    }
+  }
+  return imported;
+}
 
 function resolveValidSelection(targetEvent, targetTier, curSubCat, curGender, curAge) {
   const eventCfg = TOURNAMENT_STRUCTURE[targetEvent] || TOURNAMENT_STRUCTURE['Kyorugi'];
@@ -109,12 +253,20 @@ function CompetitorList({
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [countrySearchQuery, setCountrySearchQuery] = useState('');
   const dropdownRef = useRef(null);
+  const [showDownloadMenu, setShowDownloadMenu] = useState(false);
+  const [isDownloadingRoster, setIsDownloadingRoster] = useState(false);
+  const [importFileNotice, setImportFileNotice] = useState('');
+  const downloadMenuRef = useRef(null);
+  const csvFileInputRef = useRef(null);
 
-  // Close dropdown on click outside
+  // Close dropdowns on click outside
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setIsDropdownOpen(false);
+      }
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target)) {
+        setShowDownloadMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -286,53 +438,47 @@ function CompetitorList({
     setName('');
   };
 
+  const handleCsvFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setBulkText(content);
+      const lineCount = content.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim()).length;
+      setImportFileNotice(`Loaded "${file.name}" (${lineCount} lines). Click Import List below to add.`);
+    } catch {
+      alert('Failed to read selected CSV/TXT file.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   const handleBulkImport = () => {
     if (!bulkText.trim()) return;
 
-    const lines = bulkText.split('\n');
-    const newComps = [];
     const defaultTier = tournamentMode === 'group4' ? 'Freshers' : bulkCategoryType;
+    const defaultWeight = bulkActiveSub.hasWeights
+      ? bulkWeightClass
+      : (bulkActiveSub.defaultWeight || bulkActiveSub.name || '');
 
-    lines.forEach(line => {
-      if (!line.trim()) return;
-      const parts = line.split(',').map(p => p.trim());
-      if (parts[0]) {
-        const compName = parts[0];
-        const compClub = parts[1] || 'Independent';
-        const compGender = parts.length >= 5 ? parts[2] : bulkGender;
-        const compAgeCategory = parts.length >= 5 ? parts[3] : bulkAgeCategory;
-        const compWeightClass = parts.length >= 5
-          ? parts[4]
-          : (bulkActiveSub.hasWeights ? bulkWeightClass : (bulkActiveSub.defaultWeight || bulkActiveSub.name || ''));
-        const compCountry = parts.length >= 6 ? parts[5].toUpperCase() : 'IND';
-        const compTier = parts.length >= 7 ? parts[6] : defaultTier;
-        const compEvent = parts.length >= 8 ? parts[7] : bulkEvent;
-
-        newComps.push({
-          id: 'c_' + Math.random().toString(36).slice(2, 11),
-          name: compName,
-          club: compClub,
-          gender: compGender,
-          ageCategory: compAgeCategory,
-          weightClass: compWeightClass,
-          country: compCountry,
-          categoryType: compTier,
-          event: compEvent,
-          subCategory: bulkActiveSub.id || bulkSubCategory,
-          rank: '',
-          seed: null
-        });
-      }
+    const newComps = parseCompetitorImportLines(bulkText, {
+      event: bulkEvent,
+      tier: defaultTier,
+      subCategory: bulkActiveSub.id || bulkSubCategory,
+      gender: bulkGender,
+      ageCategory: bulkAgeCategory,
+      weightClass: defaultWeight
     });
 
     if (newComps.length > 0) {
       setCompetitors(prev => [...prev, ...newComps]);
       setBulkText('');
+      setImportFileNotice('');
       setShowBulkImport(false);
       const targetDiv = `[${defaultTier}] ${bulkEvent} - ${bulkGender} ${bulkAgeCategory} ${bulkWeightClass}`;
       alert(`Successfully imported ${newComps.length} competitors into ${targetDiv}!`);
     } else {
-      alert("No valid competitors found in the pasted text.");
+      alert('No valid competitors found in the CSV or pasted text.');
     }
   };
 
@@ -437,6 +583,53 @@ function CompetitorList({
   if (activeCompSubCat !== 'all') exportCsvLabelParts.push(activeCompSubCat);
   if (activeCompAgeCat !== 'all') exportCsvLabelParts.push(activeCompAgeCat);
   if (activeCompGender !== 'all') exportCsvLabelParts.push(activeCompGender);
+
+  const filteredSummaryParts = [];
+  if (filterTier !== 'all') filteredSummaryParts.push(filterTier);
+  if (filterEvent !== 'all') filteredSummaryParts.push(filterEvent);
+  if (activeCompSubCat !== 'all') filteredSummaryParts.push(activeCompSubCat);
+  if (activeCompAgeCat !== 'all') filteredSummaryParts.push(activeCompAgeCat);
+  if (activeCompGender !== 'all') filteredSummaryParts.push(activeCompGender);
+  const filteredSummaryText = filteredSummaryParts.length > 0 ? filteredSummaryParts.join(' • ') : 'All Registered Athletes';
+
+  const handleDownloadRoster = async (scope, format) => {
+    const targetList = scope === 'all' ? competitors : filteredCompetitors;
+    if (!targetList || targetList.length === 0 || isDownloadingRoster) return;
+    setShowDownloadMenu(false);
+    const filenameLabel = scope === 'all' ? 'all_competitors_roster' : exportCsvLabelParts.join('_');
+    const summaryLabel = scope === 'all' ? 'All Registered Competitors' : filteredSummaryText;
+
+    if (format === 'csv') {
+      exportCompetitorsCsv(targetList, filenameLabel);
+      return;
+    }
+
+    setIsDownloadingRoster(true);
+    try {
+      if (format === 'pdf') {
+        await exportCompetitorsPdf({
+          competitors: targetList,
+          tournamentTitle: 'Official Registered Competitors Roster',
+          filterSummary: summaryLabel,
+          filenameLabel,
+          logoSrc: kyorixLogo
+        });
+      } else if (format === 'word') {
+        await exportCompetitorsWord({
+          competitors: targetList,
+          tournamentTitle: 'Official Registered Competitors Roster',
+          filterSummary: summaryLabel,
+          filenameLabel,
+          logoSrc: kyorixLogo
+        });
+      }
+    } catch (err) {
+      console.error('Failed to export competitors roster:', err);
+      alert('Failed to generate roster file. Please try again.');
+    } finally {
+      setIsDownloadingRoster(false);
+    }
+  };
 
   return (
     <div className="dashboard-grid">
@@ -893,9 +1086,32 @@ function CompetitorList({
               )}
             </div>
 
-            <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-              Competitor List (Format: <em>Name, Academy</em> - one per line)
-            </label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.35rem' }}>
+              <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: 0 }}>
+                Competitor List (Paste <em>Name, Academy</em> or upload exported CSV/TXT)
+              </label>
+              <div>
+                <input
+                  ref={csvFileInputRef}
+                  type="file"
+                  accept=".csv,.txt"
+                  style={{ display: 'none' }}
+                  onChange={handleCsvFileUpload}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => csvFileInputRef.current?.click()}
+                >
+                  Upload CSV / TXT File
+                </button>
+              </div>
+            </div>
+            {importFileNotice && (
+              <div style={{ fontSize: '0.78rem', color: '#0369a1', background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '6px', padding: '0.35rem 0.65rem', marginBottom: '0.45rem' }}>
+                {importFileNotice}
+              </div>
+            )}
             <textarea
               className="form-control"
               rows="6"
@@ -907,7 +1123,7 @@ function CompetitorList({
 
             <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem' }}>
               <button className="btn btn-primary btn-sm" onClick={handleBulkImport}>Import List</button>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowBulkImport(false)}>Cancel</button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setShowBulkImport(false); setImportFileNotice(''); }}>Cancel</button>
             </div>
           </div>
         )}
@@ -929,15 +1145,86 @@ function CompetitorList({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => exportCompetitorsCsv(
-                filteredCompetitors,
-                exportCsvLabelParts.join('_')
-              )}
-              disabled={filteredCompetitors.length === 0}
-              title="Download visible competitor list as CSV (Excel compatible)"
+              onClick={() => setShowBulkImport(prev => !prev)}
             >
-              Export CSV ({filteredCompetitors.length})
+              {showBulkImport ? 'Hide Import' : 'Import CSV'}
             </button>
+            <div className="results-download-wrapper" ref={downloadMenuRef}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setShowDownloadMenu(prev => !prev)}
+                disabled={competitors.length === 0 || isDownloadingRoster}
+                title="Download competitors list with Name, Academy Name, and Registered Weight Category"
+              >
+                {isDownloadingRoster ? 'Generating...' : 'Download Competitors ▾'}
+              </button>
+              {showDownloadMenu && (
+                <div className="results-download-menu">
+                  <div className="results-download-section">
+                    <div className="results-download-heading">All Competitors ({competitors.length})</div>
+                    <button
+                      type="button"
+                      className="results-download-item"
+                      onClick={() => handleDownloadRoster('all', 'csv')}
+                      disabled={competitors.length === 0}
+                    >
+                      <span>Spreadsheet (Name, Academy, Category)</span>
+                      <span className="results-download-badge">CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="results-download-item"
+                      onClick={() => handleDownloadRoster('all', 'pdf')}
+                      disabled={competitors.length === 0}
+                    >
+                      <span>Printable Roster</span>
+                      <span className="results-download-badge">PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="results-download-item"
+                      onClick={() => handleDownloadRoster('all', 'word')}
+                      disabled={competitors.length === 0}
+                    >
+                      <span>Word Document</span>
+                      <span className="results-download-badge">DOC</span>
+                    </button>
+                  </div>
+                  <div className="results-download-divider" />
+                  <div className="results-download-section">
+                    <div className="results-download-heading">Filtered View ({filteredCompetitors.length})</div>
+                    <button
+                      type="button"
+                      className="results-download-item"
+                      onClick={() => handleDownloadRoster('filtered', 'csv')}
+                      disabled={filteredCompetitors.length === 0}
+                    >
+                      <span>Filtered Spreadsheet</span>
+                      <span className="results-download-badge">CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="results-download-item"
+                      onClick={() => handleDownloadRoster('filtered', 'pdf')}
+                      disabled={filteredCompetitors.length === 0}
+                    >
+                      <span>Filtered Roster</span>
+                      <span className="results-download-badge">PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="results-download-item"
+                      onClick={() => handleDownloadRoster('filtered', 'word')}
+                      disabled={filteredCompetitors.length === 0}
+                    >
+                      <span>Filtered Document</span>
+                      <span className="results-download-badge">DOC</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

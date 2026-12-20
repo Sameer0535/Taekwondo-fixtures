@@ -715,12 +715,15 @@ body {
   color: var(--text-main) !important;
 }
 
-.draggable-comp[draggable="true"] {
+.draggable-comp[draggable="true"],
+.standings-drop-row[draggable="true"] {
   cursor: grab;
   user-select: none;
+  -webkit-user-drag: element;
 }
 
-.draggable-comp[draggable="true"]:active {
+.draggable-comp[draggable="true"]:active,
+.standings-drop-row[draggable="true"]:active {
   cursor: grabbing;
 }
 

@@ -200,6 +200,7 @@ function FixturesWorkspace({
   const serverUpdatedAtRef = useRef(0);
   const hasPendingPushRef = useRef(false);
   const pushTimerRef = useRef(null);
+  const localSaveTimerRef = useRef(null);
   const isPushingRef = useRef(false);
   const broadcastRef = useRef(null);
 
@@ -228,9 +229,12 @@ function FixturesWorkspace({
     }
   }, [tournamentMode]);
 
-  // Broadcast to same-device tabs & parent/opener frames
+  // Broadcast to same-device tabs & parent/opener frames (deferring synchronous localStorage stringify)
   const broadcastLocalUpdate = useCallback((nextState, targetRoom) => {
-    saveRoomToLocalStorage(targetRoom, nextState);
+    clearTimeout(localSaveTimerRef.current);
+    localSaveTimerRef.current = setTimeout(() => {
+      saveRoomToLocalStorage(targetRoom, stateRef.current);
+    }, 120);
 
     if (broadcastRef.current) {
       try {
@@ -326,7 +330,7 @@ function FixturesWorkspace({
     } else {
       pushTimerRef.current = setTimeout(() => {
         flushPushToServer(targetRoom);
-      }, 250);
+      }, 650);
     }
   }, [roomId, flushPushToServer]);
 
@@ -604,7 +608,7 @@ function FixturesWorkspace({
         brackets: safeNext,
         bracketUpdatedAt: nextBracketUpdatedAt
       };
-    }, { immediatePush: true });
+    }, { immediatePush: false });
   }, [applyLocalMutation]);
 
   const setTotalCourts = useCallback((val) => {

@@ -88,38 +88,71 @@ export function exportTournamentJson({
   downloadBlob(JSON.stringify(payload, null, 2), filename, 'application/json;charset=utf-8');
 }
 
+export function formatRegisteredWeightCategory(c) {
+  if (!c) return '';
+  const event = String(c.event || 'Kyorugi').trim();
+  const tier = String(c.categoryType || 'Regular').trim();
+  const gender = String(c.gender || '').trim();
+  const division = String(c.ageCategory || '').trim();
+  const sub = String(c.subCategory || '').trim();
+  const weight = String(c.weightClass || '').trim();
+
+  const detailParts = [gender, division].filter(Boolean);
+  if (
+    sub &&
+    sub.toLowerCase() !== 'individual' &&
+    (!weight || !weight.toLowerCase().includes(sub.toLowerCase())) &&
+    (!division || !division.toLowerCase().includes(sub.toLowerCase()))
+  ) {
+    detailParts.push(sub);
+  }
+  if (weight && (!division || weight.toLowerCase() !== division.toLowerCase())) {
+    detailParts.push(weight);
+  }
+
+  const head = `${event} (${tier})`;
+  return detailParts.length > 0 ? `${head} - ${detailParts.join(' - ')}` : head;
+}
+
 export function exportCompetitorsCsv(competitors, label = 'competitors') {
+  const list = Array.isArray(competitors) ? competitors : [];
   const headers = [
+    '#',
     'Name',
-    'Club / Academy',
-    'Country',
+    'Academy Name',
+    'Registered Weight Category',
+    'Weight / Class',
     'Event',
     'Tier',
     'Category / Format',
     'Gender',
     'Division',
-    'Weight / Class',
+    'Country',
     'Rank',
     'Seed'
   ];
 
-  const rows = (competitors || []).map(c => [
+  const rows = list.map((c, idx) => [
+    idx + 1,
     c.name || '',
     c.club || 'Independent',
-    c.country && c.country !== 'none' ? c.country : '',
+    formatRegisteredWeightCategory(c),
+    c.weightClass || '',
     c.event || 'Kyorugi',
     c.categoryType || 'Regular',
     c.subCategory || 'Individual',
     c.gender || '',
     c.ageCategory || '',
-    c.weightClass || '',
+    c.country && c.country !== 'none' ? c.country : '',
     c.rank || '',
     c.seed ?? ''
   ]);
 
   const csv = buildCsvContent(headers, rows);
   const dateTag = new Date().toISOString().slice(0, 10);
-  downloadBlob(csv, `${sanitizeFilename(label, 'competitors')}_${dateTag}.csv`, 'text/csv;charset=utf-8');
+  const filename = `${sanitizeFilename(label, 'competitors')}_${dateTag}.csv`;
+  downloadBlob(csv, filename, 'text/csv;charset=utf-8');
+  return { count: list.length, filename };
 }
 
 export function exportResultsCsv(divisionStatsList, label = 'tournament_results') {
@@ -1304,4 +1337,319 @@ export async function exportResultsWord({
   const filename = `${sanitizeFilename(filenameLabel, 'podium_results')}_${dateTag}.doc`;
   downloadBlob(`\uFEFF${html}`, filename, 'application/msword;charset=utf-8');
   return { divisionCount: list.length, filename };
+}
+
+function sortCompetitorsForRoster(competitors) {
+  return [...(Array.isArray(competitors) ? competitors : [])].sort((a, b) => {
+    const catA = formatRegisteredWeightCategory(a);
+    const catB = formatRegisteredWeightCategory(b);
+    const cmpCat = catA.localeCompare(catB, undefined, { numeric: true, sensitivity: 'base' });
+    if (cmpCat !== 0) return cmpCat;
+    return String(a?.name || '').localeCompare(String(b?.name || ''), undefined, { sensitivity: 'base' });
+  });
+}
+
+/**
+ * Builds a crisp white-paper A4 Portrait PDF listing all registered competitors
+ * with Name, Academy Name, and Registered Weight Category.
+ */
+export async function buildCompetitorsPdfDoc({
+  competitors = [],
+  tournamentTitle = 'Official Registered Competitors Roster',
+  filterSummary = 'All Registered Athletes',
+  logoSrc = null
+}) {
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true
+  });
+
+  const sorted = sortCompetitorsForRoster(competitors);
+  if (sorted.length === 0) {
+    return { doc, pageCount: 0, count: 0 };
+  }
+
+  const logoInfo = await loadImageAsDataUrl(logoSrc);
+  const PAGE_W = 210;
+  const PAGE_H = 297;
+  const MARGIN_X = 14;
+  const CONTENT_W = PAGE_W - MARGIN_X * 2; // 182 mm
+  const FOOTER_Y = PAGE_H - 13;
+  const dateText = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+  const col1W = 11;  // #
+  const col2W = 50;  // Name
+  const col3W = 47;  // Academy Name
+  const col4W = CONTENT_W - col1W - col2W - col3W; // 74 mm Registered Weight Category
+
+  const drawHeaderAndTableHead = (isFirstPage) => {
+    doc.setFillColor(255, 255, 255);
+    doc.rect(0, 0, PAGE_W, PAGE_H, 'F');
+
+    let y = 14;
+    if (logoInfo) {
+      const logoH = isFirstPage ? 12 : 9;
+      const logoW = Math.min(42, logoH * logoInfo.ratio);
+      doc.addImage(logoInfo.dataUrl, 'PNG', PAGE_W - MARGIN_X - logoW, 10, logoW, logoH);
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isFirstPage ? 15 : 11);
+    doc.setTextColor(15, 23, 42);
+    const titleMaxW = logoInfo ? CONTENT_W - 46 : CONTENT_W;
+    doc.text(fitPdfText(doc, tournamentTitle, titleMaxW), MARGIN_X, y);
+    y += isFirstPage ? 5.5 : 4.5;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    const subLine = isFirstPage
+      ? `Competitors Roster • ${filterSummary} • ${sorted.length} ${sorted.length === 1 ? 'Athlete' : 'Athletes'} • ${dateText}`
+      : `Competitors Roster (Continued) • ${filterSummary}`;
+    doc.text(fitPdfText(doc, subLine, titleMaxW), MARGIN_X, y);
+    y += 4;
+
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.45);
+    doc.line(MARGIN_X, y, PAGE_W - MARGIN_X, y);
+    y += 4.5;
+
+    // Table column header
+    const thH = 7;
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.3);
+    doc.rect(MARGIN_X, y, CONTENT_W, thH, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(51, 65, 85);
+    doc.text('#', MARGIN_X + col1W / 2, y + 4.7, { align: 'center' });
+    doc.text('ATHLETE NAME', MARGIN_X + col1W + 2.5, y + 4.7);
+    doc.text('ACADEMY NAME', MARGIN_X + col1W + col2W + 2.5, y + 4.7);
+    doc.text('REGISTERED WEIGHT CATEGORY', MARGIN_X + col1W + col2W + col3W + 2.5, y + 4.7);
+
+    return y + thH;
+  };
+
+  let curY = drawHeaderAndTableHead(true);
+
+  sorted.forEach((comp, idx) => {
+    const nameStr = String(comp.name || 'Unnamed');
+    const clubStr = String(comp.club || 'Independent');
+    const catStr = formatRegisteredWeightCategory(comp);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.3);
+    const nameLines = doc.splitTextToSize(nameStr, col2W - 5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    const clubLines = doc.splitTextToSize(clubStr, col3W - 5);
+    const catLines = doc.splitTextToSize(catStr, col4W - 5);
+
+    const maxLines = Math.max(1, nameLines.length, clubLines.length, catLines.length);
+    const rowH = Math.max(7.2, maxLines * 3.8 + 3.2);
+
+    if (curY + rowH > FOOTER_Y) {
+      doc.addPage();
+      curY = drawHeaderAndTableHead(false);
+    }
+
+    if (idx % 2 === 1) {
+      doc.setFillColor(248, 250, 252);
+    } else {
+      doc.setFillColor(255, 255, 255);
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.rect(MARGIN_X, curY, CONTENT_W, rowH, 'FD');
+
+    doc.line(MARGIN_X + col1W, curY, MARGIN_X + col1W, curY + rowH);
+    doc.line(MARGIN_X + col1W + col2W, curY, MARGIN_X + col1W + col2W, curY + rowH);
+    doc.line(MARGIN_X + col1W + col2W + col3W, curY, MARGIN_X + col1W + col2W + col3W, curY + rowH);
+
+    // #
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(String(idx + 1), MARGIN_X + col1W / 2, curY + 4.7, { align: 'center' });
+
+    // Athlete Name
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.3);
+    doc.setTextColor(15, 23, 42);
+    nameLines.forEach((line, li) => {
+      doc.text(line, MARGIN_X + col1W + 2.5, curY + 4.7 + li * 3.8);
+    });
+
+    // Academy Name
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    clubLines.forEach((line, li) => {
+      doc.text(line, MARGIN_X + col1W + col2W + 2.5, curY + 4.7 + li * 3.8);
+    });
+
+    // Registered Weight Category
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.9);
+    doc.setTextColor(30, 41, 59);
+    catLines.forEach((line, li) => {
+      doc.text(line, MARGIN_X + col1W + col2W + col3W + 2.5, curY + 4.7 + li * 3.8);
+    });
+
+    curY += rowH;
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.line(MARGIN_X, PAGE_H - 11, PAGE_W - MARGIN_X, PAGE_H - 11);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Kyorix Tournament Manager • Registered Competitors Roster', MARGIN_X, PAGE_H - 6.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Page ${p} of ${totalPages}`, PAGE_W - MARGIN_X, PAGE_H - 6.5, { align: 'right' });
+  }
+
+  return { doc, pageCount: totalPages, count: sorted.length };
+}
+
+export async function exportCompetitorsPdf({
+  competitors = [],
+  tournamentTitle = 'Official Registered Competitors Roster',
+  filterSummary = 'All Registered Athletes',
+  filenameLabel = 'competitors_roster',
+  logoSrc = null
+}) {
+  const { doc, pageCount, count } = await buildCompetitorsPdfDoc({
+    competitors,
+    tournamentTitle,
+    filterSummary,
+    logoSrc
+  });
+  if (pageCount === 0) return { pageCount: 0, count: 0 };
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const filename = `${sanitizeFilename(filenameLabel, 'competitors_roster')}_${dateTag}.pdf`;
+  downloadBlob(doc.output('blob'), filename, 'application/pdf');
+  return { pageCount, count, filename };
+}
+
+/**
+ * Builds Microsoft Word (.doc) compatible HTML listing competitors with Name, Academy Name,
+ * and Registered Weight Category.
+ */
+export function buildCompetitorsWordHtml({
+  competitors = [],
+  tournamentTitle = 'Official Registered Competitors Roster',
+  filterSummary = 'All Registered Athletes',
+  logoDataUrl = null
+}) {
+  const sorted = sortCompetitorsForRoster(competitors);
+  const dateText = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+  const rowsHtml = sorted.map((comp, idx) => {
+    const bg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+    return `
+      <tr>
+        <td style="width:6%;padding:6px 8px;border:1px solid #cbd5e1;background:${bg};text-align:center;color:#64748b;font-size:9pt;">${idx + 1}</td>
+        <td style="width:27%;padding:6px 8px;border:1px solid #cbd5e1;background:${bg};font-weight:bold;color:#0f172a;font-size:9.5pt;">${escapeHtml(comp.name || 'Unnamed')}</td>
+        <td style="width:26%;padding:6px 8px;border:1px solid #cbd5e1;background:${bg};color:#475569;font-size:9pt;">${escapeHtml(comp.club || 'Independent')}</td>
+        <td style="width:41%;padding:6px 8px;border:1px solid #cbd5e1;background:${bg};color:#1e293b;font-size:9pt;">${escapeHtml(formatRegisteredWeightCategory(comp))}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const logoBlock = logoDataUrl
+    ? `<img src="${logoDataUrl}" alt="Kyorix" style="height:44px;width:auto;" />`
+    : `<div style="font-weight:bold;font-size:11pt;color:#1d4ed8;letter-spacing:1px;">KYORIX SPORT TECHNOLOGY</div>`;
+
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(tournamentTitle)}</title>
+<!--[if gte mso 9]>
+<xml>
+  <w:WordDocument>
+    <w:View>Print</w:View>
+    <w:Zoom>100</w:Zoom>
+    <w:DoNotOptimizeForBrowser/>
+  </w:WordDocument>
+</xml>
+<![endif]-->
+<style>
+  @page { size: A4 portrait; margin: 14mm 14mm 14mm 14mm; }
+  body { font-family: Calibri, Arial, sans-serif; color: #0f172a; background: #ffffff; margin: 0; padding: 0; }
+</style>
+</head>
+<body>
+  <table style="width:100%;border-collapse:collapse;border-bottom:2px solid #0f172a;margin-bottom:12pt;">
+    <tr>
+      <td style="padding:0 0 8pt 0;vertical-align:bottom;">
+        <div style="font-size:16pt;font-weight:bold;color:#0f172a;">${escapeHtml(tournamentTitle)}</div>
+        <div style="font-size:9.5pt;color:#475569;margin-top:3pt;">
+          Competitors Roster • ${escapeHtml(filterSummary)} • ${sorted.length} ${sorted.length === 1 ? 'Athlete' : 'Athletes'} • ${escapeHtml(dateText)}
+        </div>
+      </td>
+      <td style="text-align:right;padding:0 0 8pt 0;vertical-align:middle;">
+        ${logoBlock}
+      </td>
+    </tr>
+  </table>
+  ${sorted.length > 0 ? `
+    <table style="width:100%;border-collapse:collapse;font-family:Calibri,Arial,sans-serif;">
+      <thead>
+        <tr style="background:#f1f5f9;color:#334155;font-size:8.5pt;text-transform:uppercase;">
+          <th style="text-align:center;padding:6px 8px;border:1px solid #cbd5e1;">#</th>
+          <th style="text-align:left;padding:6px 8px;border:1px solid #cbd5e1;">Name</th>
+          <th style="text-align:left;padding:6px 8px;border:1px solid #cbd5e1;">Academy Name</th>
+          <th style="text-align:left;padding:6px 8px;border:1px solid #cbd5e1;">Registered Weight Category</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+      </tbody>
+    </table>
+  ` : '<p style="color:#64748b;">No competitors match the selected filters.</p>'}
+  <div style="margin-top:12pt;border-top:1px solid #cbd5e1;padding-top:6pt;font-size:8.5pt;color:#64748b;text-align:center;">
+    Kyorix Tournament Manager • Registered Competitors Roster
+  </div>
+</body>
+</html>`;
+}
+
+export async function exportCompetitorsWord({
+  competitors = [],
+  tournamentTitle = 'Official Registered Competitors Roster',
+  filterSummary = 'All Registered Athletes',
+  filenameLabel = 'competitors_roster',
+  logoSrc = null
+}) {
+  const list = Array.isArray(competitors) ? competitors : [];
+  if (list.length === 0) return { count: 0 };
+
+  const logoInfo = await loadImageAsDataUrl(logoSrc);
+  const html = buildCompetitorsWordHtml({
+    competitors: list,
+    tournamentTitle,
+    filterSummary,
+    logoDataUrl: logoInfo?.dataUrl || null
+  });
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const filename = `${sanitizeFilename(filenameLabel, 'competitors_roster')}_${dateTag}.doc`;
+  downloadBlob(`\uFEFF${html}`, filename, 'application/msword;charset=utf-8');
+  return { count: list.length, filename };
 }

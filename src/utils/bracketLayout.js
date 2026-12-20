@@ -86,11 +86,53 @@ export function getBracketPodium(rounds) {
   }
 
   const mp = rounds[0]?.[0]?.manualPodium || null;
-  const first = mp?.first ? mp.first : autoFirst;
-  const second = mp?.second ? mp.second : autoSecond;
-  const bronze1 = mp?.bronze1 ? mp.bronze1 : autoBronze1;
-  const bronze2 = mp?.bronze2 ? mp.bronze2 : autoBronze2;
-  const hasManualPodium = Boolean(mp && (mp.first || mp.second || mp.bronze1 || mp.bronze2));
+  const cleared = mp?.clearedSlots || {};
+
+  // Track explicitly placed athlete IDs so auto-fallback never duplicates a manually placed medalist
+  const usedIds = new Set();
+  if (mp?.first?.id) usedIds.add(mp.first.id);
+  if (mp?.second?.id) usedIds.add(mp.second.id);
+  if (mp?.bronze1?.id) usedIds.add(mp.bronze1.id);
+  if (mp?.bronze2?.id) usedIds.add(mp.bronze2.id);
+
+  let first = null;
+  if (mp?.first) {
+    first = mp.first;
+  } else if (!cleared.first && autoFirst && !usedIds.has(autoFirst.id)) {
+    first = autoFirst;
+    usedIds.add(autoFirst.id);
+  }
+
+  let second = null;
+  if (mp?.second) {
+    second = mp.second;
+  } else if (!cleared.second && autoSecond && !usedIds.has(autoSecond.id)) {
+    second = autoSecond;
+    usedIds.add(autoSecond.id);
+  }
+
+  const unusedAutoBronzes = [autoBronze1, autoBronze2].filter(
+    (c, idx, arr) => c && c.id && !usedIds.has(c.id) && arr.findIndex(x => x?.id === c.id) === idx
+  );
+
+  let bronze1 = null;
+  if (mp?.bronze1) {
+    bronze1 = mp.bronze1;
+  } else if (!cleared.bronze1 && unusedAutoBronzes.length > 0) {
+    bronze1 = unusedAutoBronzes.shift();
+    usedIds.add(bronze1.id);
+  }
+
+  let bronze2 = null;
+  if (mp?.bronze2) {
+    bronze2 = mp.bronze2;
+  } else if (!cleared.bronze2 && unusedAutoBronzes.length > 0) {
+    bronze2 = unusedAutoBronzes.shift();
+    usedIds.add(bronze2.id);
+  }
+
+  const hasClearedAny = Boolean(cleared.first || cleared.second || cleared.bronze1 || cleared.bronze2);
+  const hasManualPodium = Boolean(mp && (mp.first || mp.second || mp.bronze1 || mp.bronze2 || hasClearedAny));
 
   return {
     first,

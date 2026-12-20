@@ -1010,11 +1010,18 @@ export function setManualPodiumSlot(
   const cloned = JSON.parse(JSON.stringify(rounds));
   const now = Date.now();
   const prevMp = cloned[0][0].manualPodium || {};
+  const prevCleared = prevMp.clearedSlots || {};
   const nextMp = {
     first: prevMp.first ?? null,
     second: prevMp.second ?? null,
     bronze1: prevMp.bronze1 ?? null,
     bronze2: prevMp.bronze2 ?? null,
+    clearedSlots: {
+      first: Boolean(prevCleared.first),
+      second: Boolean(prevCleared.second),
+      bronze1: Boolean(prevCleared.bronze1),
+      bronze2: Boolean(prevCleared.bronze2)
+    },
     updatedAt: now
   };
 
@@ -1024,14 +1031,19 @@ export function setManualPodiumSlot(
       second: null,
       bronze1: null,
       bronze2: null,
+      clearedSlots: {},
       updatedAt: now
     };
     return applyManualPodiumPropagation(cloned);
   }
 
   if (sourcePodiumSlot && validSlots.includes(sourcePodiumSlot) && sourcePodiumSlot !== slotKey) {
-    nextMp[slotKey] = compactPodiumCompetitor(competitorOrNull);
-    nextMp[sourcePodiumSlot] = compactPodiumCompetitor(targetCurrentComp);
+    const incomingComp = compactPodiumCompetitor(competitorOrNull);
+    const outgoingComp = compactPodiumCompetitor(targetCurrentComp);
+    nextMp[slotKey] = incomingComp;
+    nextMp[sourcePodiumSlot] = outgoingComp;
+    nextMp.clearedSlots[slotKey] = !incomingComp;
+    nextMp.clearedSlots[sourcePodiumSlot] = !outgoingComp;
     cloned[0][0].manualPodium = nextMp;
     return applyManualPodiumPropagation(cloned);
   }
@@ -1043,8 +1055,13 @@ export function setManualPodiumSlot(
         nextMp[k] = null;
       }
     }
+    nextMp[slotKey] = packed;
+    nextMp.clearedSlots[slotKey] = false;
+  } else {
+    nextMp[slotKey] = null;
+    nextMp.clearedSlots[slotKey] = true;
   }
-  nextMp[slotKey] = packed;
+
   cloned[0][0].manualPodium = nextMp;
   return applyManualPodiumPropagation(cloned);
 }

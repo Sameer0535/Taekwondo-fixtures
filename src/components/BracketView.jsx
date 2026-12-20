@@ -126,7 +126,13 @@ function BracketView({
 
   // Drag Handlers
   const handleMouseDown = (e) => {
-    if (e.target.closest('.btn') || e.target.closest('.match-card') || e.target.closest('select')) return;
+    if (
+      e.target.closest('.btn') ||
+      e.target.closest('.match-card') ||
+      e.target.closest('.standings-box') ||
+      e.target.closest('select') ||
+      e.target.closest('button')
+    ) return;
     setIsDragging(true);
     dragStart.current = { x: e.clientX - position.x, y: e.clientY - position.y };
   };
@@ -213,12 +219,14 @@ function BracketView({
 
   const handleDragStart = (e, competitorId, compObj = null, sourcePodiumSlot = null) => {
     setIsDraggingPlayer(true);
-    e.dataTransfer.setData("application/json", JSON.stringify({
+    const payloadStr = JSON.stringify({
       competitorId,
       competitor: compObj || null,
       divisionId,
       sourcePodiumSlot: sourcePodiumSlot || null
-    }));
+    });
+    e.dataTransfer.setData("application/json", payloadStr);
+    e.dataTransfer.setData("text/plain", payloadStr);
     e.dataTransfer.effectAllowed = "move";
   };
 
@@ -260,7 +268,7 @@ function BracketView({
     setIsDraggingPlayer(false);
 
     try {
-      const dataStr = e.dataTransfer.getData("application/json");
+      const dataStr = e.dataTransfer.getData("application/json") || e.dataTransfer.getData("text/plain");
       if (!dataStr) return;
       const parsed = JSON.parse(dataStr);
       const sourceCompetitorId = parsed.competitorId;
@@ -310,7 +318,7 @@ function BracketView({
     if (!isDragEnabled) return;
 
     try {
-      const dataStr = e.dataTransfer.getData("application/json");
+      const dataStr = e.dataTransfer.getData("application/json") || e.dataTransfer.getData("text/plain");
       if (!dataStr) return;
       const parsed = JSON.parse(dataStr);
       const sourceCompetitorId = parsed.competitorId;
@@ -831,88 +839,101 @@ function BracketView({
                 </button>
               )}
             </div>
-            <table className="custom-table" style={{ fontSize: '0.8rem' }}>
-              <tbody>
-                {[
-                  { key: 'first', label: '1st', comp: podium.first },
-                  { key: 'second', label: '2nd', comp: podium.second },
-                  ...((numSemiMatches >= 1 || podium.bronze1) ? [{ key: 'bronze1', label: '3rd', comp: podium.bronze1 }] : []),
-                  ...((numSemiMatches >= 2 || podium.bronze2) ? [{ key: 'bronze2', label: '3rd', comp: podium.bronze2 }] : [])
-                ].map(slot => {
-                  const isHovered = dragOverPodiumSlot === slot.key;
-                  const isManualSlot = Boolean(podium.manual?.[slot.key]);
-                  return (
-                    <tr
-                      key={slot.key}
-                      draggable={Boolean(slot.comp)}
-                      onDragStart={slot.comp ? (e) => handleDragStart(e, slot.comp.id, slot.comp, slot.key) : undefined}
-                      onDragEnd={handleDragEnd}
-                      onDragOver={(e) => handlePodiumDragOver(e, slot.key)}
-                      onDragLeave={() => {
-                        if (dragOverPodiumSlot === slot.key) setDragOverPodiumSlot(null);
-                      }}
-                      onDrop={(e) => handlePodiumDrop(e, slot.key, slot.comp)}
-                      style={{
-                        backgroundColor: isHovered ? '#dbeafe' : 'white',
-                        cursor: slot.comp ? 'grab' : 'default',
-                        transition: 'background-color 0.12s ease'
-                      }}
-                    >
-                      <td style={{
-                        width: '45px',
-                        fontWeight: 'bold',
-                        borderRight: '1px solid var(--border-color)',
-                        textAlign: 'center',
-                        backgroundColor: isHovered ? '#bfdbfe' : '#f8fafc'
+            <div style={{ fontSize: '0.8rem' }}>
+              {[
+                { key: 'first', label: '1st', comp: podium.first },
+                { key: 'second', label: '2nd', comp: podium.second },
+                ...((numSemiMatches >= 1 || podium.bronze1) ? [{ key: 'bronze1', label: '3rd', comp: podium.bronze1 }] : []),
+                ...((numSemiMatches >= 2 || podium.bronze2) ? [{ key: 'bronze2', label: '3rd', comp: podium.bronze2 }] : [])
+              ].map((slot, sIdx) => {
+                const isHovered = dragOverPodiumSlot === slot.key;
+                return (
+                  <div
+                    key={slot.key}
+                    className="standings-drop-row"
+                    draggable={Boolean(slot.comp)}
+                    onDragStart={slot.comp ? (e) => handleDragStart(e, slot.comp.id, slot.comp, slot.key) : undefined}
+                    onDragEnd={handleDragEnd}
+                    onDragOver={(e) => handlePodiumDragOver(e, slot.key)}
+                    onDragLeave={() => {
+                      if (dragOverPodiumSlot === slot.key) setDragOverPodiumSlot(null);
+                    }}
+                    onDrop={(e) => handlePodiumDrop(e, slot.key, slot.comp)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'stretch',
+                      borderTop: sIdx > 0 ? '1px solid var(--border-color)' : 'none',
+                      backgroundColor: isHovered ? '#dbeafe' : 'white',
+                      cursor: slot.comp ? 'grab' : 'default',
+                      transition: 'background-color 0.12s ease',
+                      minHeight: '32px'
+                    }}
+                  >
+                    <div style={{
+                      width: '45px',
+                      flexShrink: 0,
+                      fontWeight: 'bold',
+                      borderRight: '1px solid var(--border-color)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: isHovered ? '#bfdbfe' : '#f8fafc',
+                      userSelect: 'none'
+                    }}>
+                      {slot.label}
+                    </div>
+                    <div style={{
+                      flex: 1,
+                      minWidth: 0,
+                      padding: '0.38rem 0.6rem',
+                      fontWeight: slot.comp ? 'bold' : 'normal',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.35rem'
+                    }}>
+                      <span style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        color: slot.comp ? 'var(--text-main)' : '#94a3b8',
+                        fontSize: slot.comp ? '0.8rem' : '0.72rem'
                       }}>
-                        {slot.label}
-                      </td>
-                      <td style={{
-                        padding: '0.4rem 0.65rem',
-                        fontWeight: slot.comp ? 'bold' : 'normal',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.35rem',
-                        minHeight: '30px'
-                      }}>
-                        <span style={{
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          color: slot.comp ? 'var(--text-main)' : '#94a3b8',
-                          fontSize: slot.comp ? '0.8rem' : '0.72rem'
-                        }}>
-                          {slot.comp?.name || (isDraggingPlayer ? 'Drop here' : '')}
-                        </span>
-                        {isManualSlot && slot.comp && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleClearPodiumSlot(slot.key);
-                            }}
-                            title={`Remove ${slot.comp.name} from ${slot.label} place`}
-                            style={{
-                              border: 'none',
-                              background: 'transparent',
-                              color: '#64748b',
-                              cursor: 'pointer',
-                              fontSize: '0.85rem',
-                              lineHeight: 1,
-                              padding: '0 2px',
-                              flexShrink: 0
-                            }}
-                          >
-                            &times;
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        {slot.comp?.name || (isDraggingPlayer ? 'Drop here' : '')}
+                      </span>
+                      {slot.comp && (
+                        <button
+                          type="button"
+                          draggable={false}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleClearPodiumSlot(slot.key);
+                          }}
+                          title={`Remove ${slot.comp.name} from ${slot.label} place`}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#64748b',
+                            cursor: 'pointer',
+                            fontSize: '0.9rem',
+                            lineHeight: 1,
+                            padding: '0 3px',
+                            flexShrink: 0
+                          }}
+                        >
+                          &times;
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
