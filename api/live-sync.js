@@ -371,6 +371,33 @@ export function mergeServerState(existing, incoming) {
     }
   }
 
+  // Merge customGroupCounts per category baseId by customGroupCountsUpdatedAt[baseId]
+  const curCustomG = (cur.customGroupCounts && typeof cur.customGroupCounts === 'object') ? cur.customGroupCounts : {};
+  const incCustomG = (inc.customGroupCounts && typeof inc.customGroupCounts === 'object') ? inc.customGroupCounts : {};
+  const curCG_Ts = (cur.customGroupCountsUpdatedAt && typeof cur.customGroupCountsUpdatedAt === 'object') ? cur.customGroupCountsUpdatedAt : {};
+  const incCG_Ts = (inc.customGroupCountsUpdatedAt && typeof inc.customGroupCountsUpdatedAt === 'object') ? inc.customGroupCountsUpdatedAt : {};
+
+  const mergedCustomGroupCounts = {};
+  const mergedCustomGroupCountsUpdatedAt = {};
+  const allCustomGIds = new Set([
+    ...Object.keys(curCustomG),
+    ...Object.keys(incCustomG),
+    ...Object.keys(curCG_Ts),
+    ...Object.keys(incCG_Ts)
+  ]);
+
+  for (const baseId of allCustomGIds) {
+    const cTs = Number(curCG_Ts[baseId]) || 0;
+    const iTs = Number(incCG_Ts[baseId]) || 0;
+    if (iTs >= cTs) {
+      if (Number(incCustomG[baseId]) > 0) mergedCustomGroupCounts[baseId] = Number(incCustomG[baseId]);
+      if (iTs > 0) mergedCustomGroupCountsUpdatedAt[baseId] = iTs;
+    } else {
+      if (Number(curCustomG[baseId]) > 0) mergedCustomGroupCounts[baseId] = Number(curCustomG[baseId]);
+      if (cTs > 0) mergedCustomGroupCountsUpdatedAt[baseId] = cTs;
+    }
+  }
+
   // Settings (totalCourts, tournamentMode) by settingsUpdatedAt
   const curSetTs = Number(cur.settingsUpdatedAt) || 0;
   const incSetTs = Number(inc.settingsUpdatedAt) || 0;
@@ -380,12 +407,14 @@ export function mergeServerState(existing, incoming) {
     competitors,
     brackets: mergedBrackets,
     divisionCourts: mergedCourts,
+    customGroupCounts: mergedCustomGroupCounts,
     totalCourts: useIncSettings && inc.totalCourts ? Number(inc.totalCourts) : (Number(cur.totalCourts) || 4),
     tournamentMode: useIncSettings && inc.tournamentMode ? inc.tournamentMode : (cur.tournamentMode || 'official'),
     resetAt: Math.max(curResetAt, incResetAt),
     competitorsUpdatedAt,
     bracketUpdatedAt: mergedBracketUpdatedAt,
     courtUpdatedAt: mergedCourtUpdatedAt,
+    customGroupCountsUpdatedAt: mergedCustomGroupCountsUpdatedAt,
     settingsUpdatedAt: Math.max(curSetTs, incSetTs)
   };
 
@@ -517,12 +546,14 @@ export default async function handler(req, res) {
         competitors: Array.isArray(body.competitors) ? body.competitors : [],
         brackets: body.brackets && typeof body.brackets === 'object' ? body.brackets : {},
         divisionCourts: body.divisionCourts && typeof body.divisionCourts === 'object' ? body.divisionCourts : {},
+        customGroupCounts: body.customGroupCounts && typeof body.customGroupCounts === 'object' ? body.customGroupCounts : {},
         totalCourts: Number(body.totalCourts) || 4,
         tournamentMode: body.tournamentMode || 'official',
         resetAt: Number(body.resetAt) || 0,
         competitorsUpdatedAt: Number(body.updatedAt) || Date.now(),
         bracketUpdatedAt: body.bracketUpdatedAt || {},
         courtUpdatedAt: body.courtUpdatedAt || {},
+        customGroupCountsUpdatedAt: body.customGroupCountsUpdatedAt || {},
         settingsUpdatedAt: Number(body.updatedAt) || Date.now()
       };
 

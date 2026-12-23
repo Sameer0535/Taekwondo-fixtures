@@ -103,7 +103,9 @@ function ResultsView({ divisions = {}, brackets = {}, divisionCourts = {}, total
 
   // 1. Gather all divisions with their brackets, court assignments, and calculate completion statistics
   const allDivisionStats = useMemo(() => {
-    const list = Object.keys(divisions).map(id => {
+    const list = Object.keys(divisions)
+      .filter(id => (divisions[id]?.competitors?.length || 0) > 0 || (Array.isArray(brackets[id]) && brackets[id].length > 0))
+      .map(id => {
       const division = divisions[id];
       const rounds = brackets[id];
       const courtNo = divisionCourts[id] ? String(divisionCourts[id]) : 'Unassigned';

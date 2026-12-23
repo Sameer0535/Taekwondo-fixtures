@@ -145,12 +145,14 @@ function buildSeedState(roomId) {
     competitors: [],
     brackets: {},
     divisionCourts: {},
+    customGroupCounts: {},
     totalCourts: 4,
     tournamentMode: 'official',
     resetAt: 0,
     competitorsUpdatedAt: 0,
     bracketUpdatedAt: {},
     courtUpdatedAt: {},
+    customGroupCountsUpdatedAt: {},
     settingsUpdatedAt: 0
   });
   saveRoomToLocalStorage(roomId, empty);
@@ -168,6 +170,9 @@ function getLatestStateTimestamp(state) {
     if (Number(ts) > maxTs) maxTs = Number(ts);
   }
   for (const ts of Object.values(state.courtUpdatedAt || {})) {
+    if (Number(ts) > maxTs) maxTs = Number(ts);
+  }
+  for (const ts of Object.values(state.customGroupCountsUpdatedAt || {})) {
     if (Number(ts) > maxTs) maxTs = Number(ts);
   }
   return maxTs;
@@ -204,7 +209,7 @@ function FixturesWorkspace({
   const isPushingRef = useRef(false);
   const broadcastRef = useRef(null);
 
-  const { competitors, brackets, divisionCourts, totalCourts, tournamentMode } = tournamentState;
+  const { competitors, brackets, divisionCourts, customGroupCounts = {}, totalCourts, tournamentMode } = tournamentState;
 
   const [activeTab, setActiveTab] = useState('brackets');
   const [regenerateToast, setRegenerateToast] = useState(null);
@@ -713,7 +718,8 @@ function FixturesWorkspace({
 
     const groupedDivs = {};
     Object.values(baseDivs).forEach(div => {
-      const { pools, usesManualGroups } = buildGroup4Pools(div.competitors, 4);
+      const minGroupCount = Number(customGroupCounts?.[div.id]) || 0;
+      const { pools, usesManualGroups } = buildGroup4Pools(div.competitors, 4, minGroupCount);
       if (pools.length <= 1) {
         groupedDivs[div.id] = {
           ...div,
@@ -744,7 +750,7 @@ function FixturesWorkspace({
       });
     });
     return groupedDivs;
-  }, [competitors, tournamentMode]);
+  }, [competitors, tournamentMode, customGroupCounts]);
 
   // Cascading filter options derived from active divisions
   const tierAndEventDivs = useMemo(() => {
@@ -1171,6 +1177,9 @@ function FixturesWorkspace({
           nextBracketUpdatedAt[gId] = now;
         });
 
+        const nextCustomCounts = { ...(prev.customGroupCounts || {}) };
+        delete nextCustomCounts[baseId];
+
         return {
           ...prev,
           competitors: [
@@ -1184,7 +1193,12 @@ function FixturesWorkspace({
           ],
           competitorsUpdatedAt: now,
           brackets: nextBrackets,
-          bracketUpdatedAt: nextBracketUpdatedAt
+          bracketUpdatedAt: nextBracketUpdatedAt,
+          customGroupCounts: nextCustomCounts,
+          customGroupCountsUpdatedAt: {
+            ...(prev.customGroupCountsUpdatedAt || {}),
+            [baseId]: now
+          }
         };
       }, { immediatePush: true });
 
@@ -1304,7 +1318,7 @@ function FixturesWorkspace({
         .filter(c => c.id !== compId && getCompetitorDivision(c).divId === baseId)
         .map(c => ({ ...c, groupNo: groupNoByCompId[c.id] }));
 
-      const { pools: nextPools } = buildGroup4Pools(updatedBaseComps, 4);
+      const { pools: nextPools } = buildGroup4Pools(updatedBaseComps, 4, Number(customGroupCounts?.[baseId]) || 0);
 
       applyLocalMutation(prev => {
         const nextComps = prev.competitors
@@ -1313,6 +1327,18 @@ function FixturesWorkspace({
 
         const nextBrackets = { ...prev.brackets };
         const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+        const nextCustomCounts = { ...(prev.customGroupCounts || {}) };
+        const nextCustomCountsTs = { ...(prev.customGroupCountsUpdatedAt || {}) };
+
+        if (remainingInTarget.length === 0 && nextCustomCounts[baseId]) {
+          const nonEmptyRemaining = nextPools.filter(p => p.competitors.length > 0).length;
+          if (nonEmptyRemaining <= 1) {
+            delete nextCustomCounts[baseId];
+          } else {
+            nextCustomCounts[baseId] = nonEmptyRemaining;
+          }
+          nextCustomCountsTs[baseId] = now;
+        }
 
         // Map old groupNo -> old divId so surviving unaffected pools keep their brackets
         const oldDivIdByOrigGroupNo = {};
@@ -1327,8 +1353,10 @@ function FixturesWorkspace({
           delete nextBrackets[sib.id + '_repechage'];
         });
 
-        if (nextPools.length === 1) {
-          const singlePool = nextPools[0];
+        const finalPools = buildGroup4Pools(updatedBaseComps, 4, Number(nextCustomCounts[baseId]) || 0).pools;
+
+        if (finalPools.length === 1) {
+          const singlePool = finalPools[0];
           const oldId = oldDivIdByOrigGroupNo[singlePool.originalGroupNo];
           const rounds = oldId === divId
             ? removeRes.rounds
@@ -1337,8 +1365,8 @@ function FixturesWorkspace({
             nextBrackets[baseId] = rounds;
             nextBracketUpdatedAt[baseId] = now;
           }
-        } else if (nextPools.length > 1) {
-          nextPools.forEach(pool => {
+        } else if (finalPools.length > 1) {
+          finalPools.forEach(pool => {
             const newGId = `${baseId}_g${pool.groupIndex}`;
             const oldId = oldDivIdByOrigGroupNo[pool.originalGroupNo];
             const rounds = oldId === divId
@@ -1356,7 +1384,9 @@ function FixturesWorkspace({
           competitors: nextComps,
           competitorsUpdatedAt: now,
           brackets: nextBrackets,
-          bracketUpdatedAt: nextBracketUpdatedAt
+          bracketUpdatedAt: nextBracketUpdatedAt,
+          customGroupCounts: nextCustomCounts,
+          customGroupCountsUpdatedAt: nextCustomCountsTs
         };
       }, { immediatePush: true });
 
@@ -1538,7 +1568,14 @@ function FixturesWorkspace({
     const updatedBaseComps = competitors
       .filter(c => getCompetitorDivision(c).divId === targetBaseId)
       .map(c => ({ ...c, groupNo: groupNoByCompId[c.id] }));
-    const { pools: nextPools } = buildGroup4Pools(updatedBaseComps, 4);
+
+    let nextMinPools = Number(customGroupCounts?.[targetBaseId]) || 0;
+    const rawNonEmptyCount = new Set(updatedBaseComps.map(c => c.groupNo).filter(Boolean)).size;
+    if (sourceNextComps.length === 0 && nextMinPools > rawNonEmptyCount) {
+      nextMinPools = rawNonEmptyCount <= 1 ? 0 : rawNonEmptyCount;
+    }
+
+    const { pools: nextPools } = buildGroup4Pools(updatedBaseComps, 4, nextMinPools);
 
     applyLocalMutation(prev => {
       const nextComps = prev.competitors.map(c => (
@@ -1547,6 +1584,16 @@ function FixturesWorkspace({
 
       const nextBrackets = { ...prev.brackets };
       const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+      const nextCustomCounts = { ...(prev.customGroupCounts || {}) };
+      const nextCustomCountsTs = { ...(prev.customGroupCountsUpdatedAt || {}) };
+
+      if (nextMinPools > 1) {
+        nextCustomCounts[targetBaseId] = nextMinPools;
+        nextCustomCountsTs[targetBaseId] = now;
+      } else if (nextCustomCounts[targetBaseId]) {
+        delete nextCustomCounts[targetBaseId];
+        nextCustomCountsTs[targetBaseId] = now;
+      }
 
       const oldDivIdByOrigGroupNo = {};
       siblingDivs.forEach(sib => {
@@ -1590,7 +1637,9 @@ function FixturesWorkspace({
         competitors: nextComps,
         competitorsUpdatedAt: now,
         brackets: nextBrackets,
-        bracketUpdatedAt: nextBracketUpdatedAt
+        bracketUpdatedAt: nextBracketUpdatedAt,
+        customGroupCounts: nextCustomCounts,
+        customGroupCountsUpdatedAt: nextCustomCountsTs
       };
     }, { immediatePush: true });
 
@@ -1613,6 +1662,130 @@ function FixturesWorkspace({
       targetDivisionId: targetDivId,
       targetCompetitorId: null
     });
+  };
+
+  const handleCreateNewGroup4Pool = (baseDivId) => {
+    if (!baseDivId || tournamentMode !== 'group4') return;
+    const currentSiblings = Object.values(divisions)
+      .filter(d => (d.baseDivId || d.id) === baseDivId)
+      .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1));
+
+    if (currentSiblings.length === 0) return;
+
+    const nextGroupTotal = Math.max(2, currentSiblings.length + 1);
+    const now = Date.now();
+    const groupNoByCompId = {};
+    currentSiblings.forEach(sib => {
+      sib.competitors.forEach(c => {
+        groupNoByCompId[c.id] = sib.groupIndex || 1;
+      });
+    });
+
+    applyLocalMutation(prev => {
+      const nextBrackets = { ...prev.brackets };
+      const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+      const nextCourts = { ...prev.divisionCourts };
+      const nextCourtUpdatedAt = { ...(prev.courtUpdatedAt || {}) };
+
+      // If expanding from a single-pool division id -> `_g1`, migrate its bracket & court cleanly
+      if (currentSiblings.length === 1 && currentSiblings[0].id === baseDivId) {
+        const g1Id = `${baseDivId}_g1`;
+        if (nextBrackets[baseDivId]) {
+          nextBrackets[g1Id] = nextBrackets[baseDivId];
+          nextBracketUpdatedAt[g1Id] = now;
+          delete nextBrackets[baseDivId];
+        }
+        delete nextBrackets[baseDivId + '_repechage'];
+        if (nextCourts[baseDivId] !== undefined) {
+          nextCourts[g1Id] = nextCourts[baseDivId];
+          nextCourtUpdatedAt[g1Id] = now;
+          delete nextCourts[baseDivId];
+        }
+      }
+
+      return {
+        ...prev,
+        competitors: prev.competitors.map(c => (
+          groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
+        )),
+        competitorsUpdatedAt: now,
+        brackets: nextBrackets,
+        bracketUpdatedAt: nextBracketUpdatedAt,
+        divisionCourts: nextCourts,
+        courtUpdatedAt: nextCourtUpdatedAt,
+        customGroupCounts: {
+          ...(prev.customGroupCounts || {}),
+          [baseDivId]: nextGroupTotal
+        },
+        customGroupCountsUpdatedAt: {
+          ...(prev.customGroupCountsUpdatedAt || {}),
+          [baseDivId]: now
+        }
+      };
+    }, { immediatePush: true });
+
+    const newGroupId = `${baseDivId}_g${nextGroupTotal}`;
+    setSelectedDivisionId(newGroupId);
+    setTimeout(() => {
+      const el = document.getElementById(`group-panel-${newGroupId}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
+
+  const handleRemoveEmptyGroup4Pool = (emptyDivId) => {
+    const emptyDiv = divisions[emptyDivId];
+    if (!emptyDiv || emptyDiv.count > 0) return;
+    const baseId = emptyDiv.baseDivId || emptyDiv.id;
+    const currentSiblings = Object.values(divisions)
+      .filter(d => (d.baseDivId || d.id) === baseId)
+      .sort((a, b) => (a.groupIndex || 1) - (b.groupIndex || 1));
+
+    const nextCount = Math.max(1, currentSiblings.length - 1);
+    const now = Date.now();
+
+    applyLocalMutation(prev => {
+      const nextCustomCounts = { ...(prev.customGroupCounts || {}) };
+      const nextBrackets = { ...prev.brackets };
+      const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+      const nextCourts = { ...prev.divisionCourts };
+      const nextCourtUpdatedAt = { ...(prev.courtUpdatedAt || {}) };
+
+      if (nextCount <= 1) {
+        delete nextCustomCounts[baseId];
+        const g1Id = `${baseId}_g1`;
+        if (nextBrackets[g1Id]) {
+          nextBrackets[baseId] = nextBrackets[g1Id];
+          nextBracketUpdatedAt[baseId] = now;
+          delete nextBrackets[g1Id];
+        }
+        if (nextCourts[g1Id] !== undefined) {
+          nextCourts[baseId] = nextCourts[g1Id];
+          nextCourtUpdatedAt[baseId] = now;
+          delete nextCourts[g1Id];
+        }
+      } else {
+        nextCustomCounts[baseId] = nextCount;
+      }
+
+      return {
+        ...prev,
+        brackets: nextBrackets,
+        bracketUpdatedAt: nextBracketUpdatedAt,
+        divisionCourts: nextCourts,
+        courtUpdatedAt: nextCourtUpdatedAt,
+        customGroupCounts: nextCustomCounts,
+        customGroupCountsUpdatedAt: {
+          ...(prev.customGroupCountsUpdatedAt || {}),
+          [baseId]: now
+        }
+      };
+    }, { immediatePush: true });
+
+    if (nextCount <= 1) {
+      setSelectedDivisionId(baseId);
+    } else if (selectedDivisionId === emptyDivId) {
+      setSelectedDivisionId(`${baseId}_g1`);
+    }
   };
 
   const handleRebalanceGroup4Category = (baseDivId) => {
@@ -1663,12 +1836,20 @@ function FixturesWorkspace({
         });
       }
 
+      const nextCustomCounts = { ...(prev.customGroupCounts || {}) };
+      delete nextCustomCounts[baseDivId];
+
       return {
         ...prev,
         competitors: nextComps,
         competitorsUpdatedAt: now,
         brackets: nextBrackets,
-        bracketUpdatedAt: nextBracketUpdatedAt
+        bracketUpdatedAt: nextBracketUpdatedAt,
+        customGroupCounts: nextCustomCounts,
+        customGroupCountsUpdatedAt: {
+          ...(prev.customGroupCountsUpdatedAt || {}),
+          [baseDivId]: now
+        }
       };
     }, { immediatePush: true });
 
@@ -1680,7 +1861,9 @@ function FixturesWorkspace({
   };
 
   const downloadDivisionsPdf = async (targetDivs, filenameLabel, exportKey) => {
-    const sortedDivs = [...(targetDivs || [])].sort((a, b) => {
+    const sortedDivs = [...(targetDivs || [])]
+      .filter(d => (d?.competitors?.length || 0) >= 1)
+      .sort((a, b) => {
       const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
       if (tierCmp !== 0) return tierCmp;
       const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
@@ -1767,10 +1950,12 @@ function FixturesWorkspace({
         competitors: [],
         brackets: {},
         divisionCourts: {},
+        customGroupCounts: {},
         resetAt: now,
         competitorsUpdatedAt: now,
         bracketUpdatedAt: {},
         courtUpdatedAt: {},
+        customGroupCountsUpdatedAt: {},
         settingsUpdatedAt: now
       }), { immediatePush: true });
       if (typeof window !== 'undefined') {
@@ -2203,6 +2388,18 @@ function FixturesWorkspace({
                   )}
                 </select>
 
+                {selectedDivisionId && !isMultiGroupViewing && tournamentMode === 'group4' && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
+                    onClick={() => handleCreateNewGroup4Pool(activeBaseId)}
+                    title="Create a new empty Group pool in this category so you can split or move players"
+                  >
+                    + New Group
+                  </button>
+                )}
+
                 {selectedDivisionId && !isMultiGroupViewing && !brackets[selectedDivisionId] && (
                   <>
                     <button
@@ -2261,6 +2458,15 @@ function FixturesWorkspace({
                         Generate All {activeSiblingGroups.length} Groups
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ borderColor: '#16a34a', color: '#15803d', backgroundColor: '#f0fdf4' }}
+                      onClick={() => handleCreateNewGroup4Pool(activeBaseId)}
+                      title="Add a new empty Group pool in this category to move or add athletes"
+                    >
+                      + New Group
+                    </button>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
@@ -2371,10 +2577,10 @@ function FixturesWorkspace({
                           e.preventDefault();
                           setDragTargetGroupId('');
                           try {
-                            const dataStr = e.dataTransfer.getData('application/json');
-                            if (!dataStr) return;
-                            const parsed = JSON.parse(dataStr);
-                            if (parsed.competitorId && parsed.divisionId && parsed.divisionId !== grp.id) {
+                            const dataStr = e.dataTransfer?.getData('application/json') || e.dataTransfer?.getData('text/plain');
+                            const parsed = dataStr ? JSON.parse(dataStr) : (typeof window !== 'undefined' ? window.__tkdDragPayload : null);
+                            if (typeof window !== 'undefined') window.__tkdDragPayload = null;
+                            if (parsed?.competitorId && parsed?.divisionId && parsed.divisionId !== grp.id) {
                               handleCrossGroupDrop({
                                 sourceDivisionId: parsed.divisionId,
                                 sourceCompetitorId: parsed.competitorId,
@@ -2458,14 +2664,26 @@ function FixturesWorkspace({
                                 >
                                   Delete / Place
                                 </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-primary btn-sm"
-                                  onClick={() => handleGenerateBracket(grp.id)}
-                                  disabled={grp.count < 1}
-                                >
-                                  Generate Bracket
-                                </button>
+                                {grp.count === 0 ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ borderColor: '#ef4444', color: '#b91c1c', backgroundColor: '#fef2f2' }}
+                                    onClick={() => handleRemoveEmptyGroup4Pool(grp.id)}
+                                    title="Remove this empty group pool"
+                                  >
+                                    Remove Empty Group
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => handleGenerateBracket(grp.id)}
+                                    disabled={grp.count < 1}
+                                  >
+                                    Generate Bracket
+                                  </button>
+                                )}
                               </>
                             )}
                           </div>
@@ -2489,7 +2707,9 @@ function FixturesWorkspace({
                           />
                         ) : (
                           <div style={{ textAlign: 'center', padding: '1.75rem', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                            No bracket generated for Group {grp.groupIndex} yet ({grp.count} {grp.count === 1 ? 'athlete' : 'athletes'}: {grp.competitors.map(c => c.name).join(', ')}).
+                            {grp.count === 0
+                              ? `Group ${grp.groupIndex} is empty (0 / 4 athletes). Drag any athlete card from another group onto this box, click + Add Player, or open Delete / Place on another group to move players here.`
+                              : `No bracket generated for Group ${grp.groupIndex} yet (${grp.count} ${grp.count === 1 ? 'athlete' : 'athletes'}: ${grp.competitors.map(c => c.name).join(', ')}).`}
                           </div>
                         )}
                       </div>

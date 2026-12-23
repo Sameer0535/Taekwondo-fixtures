@@ -231,6 +231,7 @@ function BracketView({
       sourcePodiumSlot: sourcePodiumSlot || null
     };
     activeDragPayload = payloadObj;
+    if (typeof window !== 'undefined') window.__tkdDragPayload = payloadObj;
     const payloadStr = JSON.stringify(payloadObj);
     try {
       e.dataTransfer.effectAllowed = "move";
@@ -251,6 +252,7 @@ function BracketView({
       dragStartRafRef.current = null;
     }
     activeDragPayload = null;
+    if (typeof window !== 'undefined') window.__tkdDragPayload = null;
     setIsDraggingPlayer(false);
     setDragOverPodiumSlot(null);
     setDragOverSlotKey(null);

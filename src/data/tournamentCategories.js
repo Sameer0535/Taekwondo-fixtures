@@ -834,24 +834,37 @@ export function sortAgeDivisions(ages) {
 }
 
 /**
- * Builds Group-4 pools respecting explicit manual `groupNo` overrides if present,
+ * Builds Group-4 pools respecting explicit manual `groupNo` overrides and optional
+ * minimum pool count (`minGroupCount`) so admins can create new groups on demand,
  * otherwise falls back to balanced splitting via `splitIntoBalancedGroups`.
  */
-export function buildGroup4Pools(items, maxGroupSize = 4) {
+export function buildGroup4Pools(items, maxGroupSize = 4, minGroupCount = 0) {
   if (!Array.isArray(items) || items.length === 0) {
     return { pools: [], usesManualGroups: false };
   }
 
+  const targetMin = Number.isInteger(Number(minGroupCount)) && Number(minGroupCount) > 0
+    ? Number(minGroupCount)
+    : 0;
+
   const hasManual = items.some(c => Number.isInteger(Number(c.groupNo)) && Number(c.groupNo) >= 1);
   if (!hasManual) {
     const groups = splitIntoBalancedGroups(items, maxGroupSize);
+    const pools = groups.map((groupComps, idx) => ({
+      groupIndex: idx + 1,
+      originalGroupNo: idx + 1,
+      competitors: groupComps
+    }));
+    while (pools.length < targetMin) {
+      pools.push({
+        groupIndex: pools.length + 1,
+        originalGroupNo: pools.length + 1,
+        competitors: []
+      });
+    }
     return {
-      pools: groups.map((groupComps, idx) => ({
-        groupIndex: idx + 1,
-        originalGroupNo: idx + 1,
-        competitors: groupComps
-      })),
-      usesManualGroups: false
+      pools,
+      usesManualGroups: pools.length > groups.length
     };
   }
 
@@ -892,6 +905,15 @@ export function buildGroup4Pools(items, maxGroupSize = 4) {
     originalGroupNo: k,
     competitors: buckets.get(k)
   }));
+
+  let nextOrig = (nonEmptyKeys[nonEmptyKeys.length - 1] || 0) + 1;
+  while (pools.length < targetMin) {
+    pools.push({
+      groupIndex: pools.length + 1,
+      originalGroupNo: nextOrig++,
+      competitors: []
+    });
+  }
 
   return { pools, usesManualGroups: true };
 }

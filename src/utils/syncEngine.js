@@ -185,6 +185,37 @@ export function mergeTournamentState(local, remote) {
     }
   }
 
+  // Per-division customGroupCounts merge
+  const localCustomG = local.customGroupCounts || {};
+  const remoteCustomG = remote.customGroupCounts || {};
+  const localCG_Ts = local.customGroupCountsUpdatedAt || {};
+  const remoteCG_Ts = remote.customGroupCountsUpdatedAt || {};
+
+  const mergedCustomGroupCounts = {};
+  const mergedCustomGroupCountsUpdatedAt = {};
+  const allCustomGIds = new Set([
+    ...Object.keys(localCustomG),
+    ...Object.keys(remoteCustomG),
+    ...Object.keys(localCG_Ts),
+    ...Object.keys(remoteCG_Ts)
+  ]);
+
+  for (const baseId of allCustomGIds) {
+    const lTs = Number(localCG_Ts[baseId]) || 0;
+    const rTs = Number(remoteCG_Ts[baseId]) || 0;
+    if (rTs > lTs) {
+      if (Number(remoteCustomG[baseId]) > 0) mergedCustomGroupCounts[baseId] = Number(remoteCustomG[baseId]);
+      if (rTs > 0) mergedCustomGroupCountsUpdatedAt[baseId] = rTs;
+    } else if (lTs > rTs) {
+      if (Number(localCustomG[baseId]) > 0) mergedCustomGroupCounts[baseId] = Number(localCustomG[baseId]);
+      if (lTs > 0) mergedCustomGroupCountsUpdatedAt[baseId] = lTs;
+    } else {
+      const val = Number(localCustomG[baseId]) || Number(remoteCustomG[baseId]) || 0;
+      if (val > 0) mergedCustomGroupCounts[baseId] = val;
+      if (lTs > 0) mergedCustomGroupCountsUpdatedAt[baseId] = lTs;
+    }
+  }
+
   // Settings merge
   const localSetTs = Number(local.settingsUpdatedAt) || 0;
   const remoteSetTs = Number(remote.settingsUpdatedAt) || 0;
@@ -194,12 +225,14 @@ export function mergeTournamentState(local, remote) {
     competitors,
     brackets: mergedBrackets,
     divisionCourts: mergedCourts,
+    customGroupCounts: mergedCustomGroupCounts,
     totalCourts: useRemoteSettings && remote.totalCourts ? Number(remote.totalCourts) : (Number(local.totalCourts) || 4),
     tournamentMode: useRemoteSettings && remote.tournamentMode ? remote.tournamentMode : (local.tournamentMode || 'official'),
     resetAt: Math.max(localResetAt, remoteResetAt),
     competitorsUpdatedAt,
     bracketUpdatedAt: mergedBracketUpdatedAt,
     courtUpdatedAt: mergedCourtUpdatedAt,
+    customGroupCountsUpdatedAt: mergedCustomGroupCountsUpdatedAt,
     settingsUpdatedAt: Math.max(localSetTs, remoteSetTs)
   };
 
@@ -211,12 +244,16 @@ export function normalizeStateShape(raw) {
     competitors: Array.isArray(raw?.competitors) ? raw.competitors : [],
     brackets: raw?.brackets && typeof raw.brackets === 'object' ? raw.brackets : {},
     divisionCourts: raw?.divisionCourts && typeof raw.divisionCourts === 'object' ? raw.divisionCourts : {},
+    customGroupCounts: raw?.customGroupCounts && typeof raw.customGroupCounts === 'object' ? raw.customGroupCounts : {},
     totalCourts: Number(raw?.totalCourts) || 4,
     tournamentMode: raw?.tournamentMode || 'official',
     resetAt: Number(raw?.resetAt) || 0,
     competitorsUpdatedAt: Number(raw?.competitorsUpdatedAt) || 0,
     bracketUpdatedAt: raw?.bracketUpdatedAt && typeof raw.bracketUpdatedAt === 'object' ? raw.bracketUpdatedAt : {},
     courtUpdatedAt: raw?.courtUpdatedAt && typeof raw.courtUpdatedAt === 'object' ? raw.courtUpdatedAt : {},
+    customGroupCountsUpdatedAt: raw?.customGroupCountsUpdatedAt && typeof raw.customGroupCountsUpdatedAt === 'object'
+      ? raw.customGroupCountsUpdatedAt
+      : {},
     settingsUpdatedAt: Number(raw?.settingsUpdatedAt) || 0
   };
 }
@@ -401,6 +438,8 @@ export function saveRoomToLocalStorage(roomId, state) {
         competitorsUpdatedAt: norm.competitorsUpdatedAt,
         bracketUpdatedAt: norm.bracketUpdatedAt,
         courtUpdatedAt: norm.courtUpdatedAt,
+        customGroupCounts: norm.customGroupCounts,
+        customGroupCountsUpdatedAt: norm.customGroupCountsUpdatedAt,
         settingsUpdatedAt: norm.settingsUpdatedAt
       }));
     } else {
