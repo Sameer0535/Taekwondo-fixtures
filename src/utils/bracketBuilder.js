@@ -1358,6 +1358,9 @@ export function reconcileDivisionBracket(existingRounds, divCompetitors) {
 
   const missingComps = divComps.filter(c => c?.id && !seenBracketIds.has(c.id));
   const mpOrig = existingRounds[0]?.[0]?.manualPodium;
+  const mpHasMedalist = Boolean(
+    mpOrig && ['first', 'second', 'bronze1', 'bronze2'].some(k => mpOrig[k]?.id)
+  );
   const mpHasStale = Boolean(
     mpOrig &&
     ['first', 'second', 'bronze1', 'bronze2'].some(k => mpOrig[k]?.id && !compById.has(mpOrig[k].id))
@@ -1367,15 +1370,16 @@ export function reconcileDivisionBracket(existingRounds, divCompetitors) {
     return { changed: false, rounds: existingRounds };
   }
 
-  if (divComps.length === 1) {
+  const targetSize = 1 << Math.ceil(Math.log2(Math.max(1, divComps.length)));
+  const currentSlots = round0Original.length * 2;
+  const hasRealScores = hasRealCompletedMatches(existingRounds);
+  const hasAnyProgress = hasRealScores || mpHasMedalist;
+
+  if (divComps.length === 1 && !hasAnyProgress) {
     return { changed: true, rounds: generateBracket(divComps) };
   }
 
-  const targetSize = 1 << Math.ceil(Math.log2(divComps.length));
-  const currentSlots = round0Original.length * 2;
-  const hasRealScores = hasRealCompletedMatches(existingRounds);
-
-  if ((!hasRealScores && currentSlots !== targetSize) || currentSlots < divComps.length) {
+  if (!hasAnyProgress && (currentSlots !== targetSize || currentSlots < divComps.length)) {
     const fresh = generateBracket(divComps);
     if (mpOrig && fresh[0]?.[0]) {
       const cleanedMp = {
@@ -1394,6 +1398,7 @@ export function reconcileDivisionBracket(existingRounds, divCompetitors) {
     return { changed: true, rounds: fresh };
   }
 
+  // If bracket already has real progress or podium placements, check if only missing additions exceed slots
   const cloned = JSON.parse(JSON.stringify(existingRounds));
   const round0 = cloned[0] || [];
   const keptIds = new Set();
@@ -1442,6 +1447,7 @@ export function reconcileDivisionBracket(existingRounds, divCompetitors) {
 
   // Insert missing athletes cleanly into available open slots in Round 0
   const stillMissing = divComps.filter(c => c?.id && !keptIds.has(c.id));
+  let insertedCount = 0;
   if (stillMissing.length > 0) {
     const round1 = cloned[1] || [];
     const openSlots = [];
@@ -1452,10 +1458,12 @@ export function reconcileDivisionBracket(existingRounds, divCompetitors) {
       if (!m.p1) openSlots.push({ mIdx, key: 'p1' });
       if (!m.p2) openSlots.push({ mIdx, key: 'p2' });
     }
-    if (openSlots.length < stillMissing.length) {
+    if (openSlots.length < stillMissing.length && !hasAnyProgress) {
       return { changed: true, rounds: generateBracket(divComps) };
     }
-    for (const missingComp of stillMissing) {
+    const maxToInsert = Math.min(openSlots.length, stillMissing.length);
+    for (let idx = 0; idx < maxToInsert; idx++) {
+      const missingComp = stillMissing[idx];
       const clubLow = (missingComp.club || 'Independent').trim().toLowerCase();
       let pickIdx = openSlots.findIndex(slot => {
         const otherKey = slot.key === 'p1' ? 'p2' : 'p1';
@@ -1468,7 +1476,12 @@ export function reconcileDivisionBracket(existingRounds, divCompetitors) {
       const picked = openSlots.splice(pickIdx, 1)[0];
       round0[picked.mIdx][picked.key] = { ...missingComp };
       keptIds.add(missingComp.id);
+      insertedCount++;
     }
+  }
+
+  if (!hasExtraOrDup && !hasMetaDiff && !mpHasStale && insertedCount === 0) {
+    return { changed: false, rounds: existingRounds };
   }
 
   if (cloned[0]?.[0]?.manualPodium) {
@@ -1505,6 +1518,318 @@ export function reconcileDivisionBracket(existingRounds, divCompetitors) {
   }
 
   return { changed: true, rounds: cloned };
+}
+
+/**
+ * Returns true when a division bracket has at least one completed match or podium medalist assigned.
+ */
+export function hasBracketResult(rounds) {
+  if (!Array.isArray(rounds) || rounds.length === 0) return false;
+  const mp = rounds[0]?.[0]?.manualPodium;
+  if (mp && (mp.first || mp.second || mp.bronze1 || mp.bronze2)) return true;
+  return rounds.some(round =>
+    Array.isArray(round) && round.some(m => m && m.status === 'completed')
+  );
+}
+
+function hasStaleOrDeletedAthleteInBracket(rounds, divCompetitors) {
+  if (!Array.isArray(rounds) || rounds.length === 0) return false;
+  const divComps = Array.isArray(divCompetitors) ? divCompetitors : [];
+  const compById = new Map();
+  divComps.forEach(c => {
+    if (c && c.id) compById.set(c.id, c);
+  });
+
+  const seenIds = new Set();
+  for (const m of rounds[0] || []) {
+    for (const key of ['p1', 'p2']) {
+      const p = m?.[key];
+      if (!p) continue;
+      const canonical = p.id ? compById.get(p.id) : null;
+      if (!canonical || seenIds.has(p.id)) return true;
+      seenIds.add(p.id);
+      if (
+        (canonical.name || '') !== (p.name || '') ||
+        (canonical.club || '') !== (p.club || '') ||
+        (canonical.country || '') !== (p.country || '')
+      ) {
+        return true;
+      }
+    }
+  }
+  for (let r = 1; r < rounds.length; r++) {
+    for (const m of rounds[r] || []) {
+      for (const p of [m?.p1, m?.p2]) {
+        if (p && (!p.id || !compById.has(p.id))) return true;
+      }
+      if (m?.winnerId && !compById.has(m.winnerId)) return true;
+    }
+  }
+  const mp = rounds[0]?.[0]?.manualPodium;
+  if (mp && ['first', 'second', 'bronze1', 'bronze2'].some(k => mp[k]?.id && !compById.has(mp[k].id))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Mode-isolated bracket reconciliation:
+ * - Never migrates, truncates, or deletes Official brackets when in Group-4 mode, nor Group-4 brackets when in Official mode.
+ * - Only prunes orphaned divisions when explicitly requested after competitor deletion (`pruneOrphans: true`).
+ * - Never regenerates or discards existing match results or manual podiums across mode switches.
+ */
+export function reconcileBracketsWithDivisions(
+  baseDivs,
+  divisionsMap,
+  bracketsMap,
+  bracketUpdatedAtMap,
+  mode,
+  now,
+  options = {}
+) {
+  const { pruneOrphans = false } = options || {};
+  if (!baseDivs || Object.keys(baseDivs).length === 0) {
+    return {
+      changed: false,
+      brackets: bracketsMap || {},
+      bracketUpdatedAt: bracketUpdatedAtMap || {}
+    };
+  }
+
+  const nextBrackets = { ...(bracketsMap || {}) };
+  const nextUpdatedAt = { ...(bracketUpdatedAtMap || {}) };
+  let changed = false;
+
+  const groupKeysByRoot = new Set();
+  for (const bId of Object.keys(nextBrackets)) {
+    if (bId.endsWith('_repechage')) continue;
+    const gm = bId.match(/^(.*)_g\d+$/);
+    if (gm) groupKeysByRoot.add(gm[1]);
+  }
+
+  if (pruneOrphans) {
+    for (const bId of Object.keys(nextBrackets)) {
+      if (bId.endsWith('_repechage')) {
+        const baseKey = bId.slice(0, -'_repechage'.length);
+        if (!divisionsMap[baseKey] && !baseDivs[baseKey]) {
+          delete nextBrackets[bId];
+          changed = true;
+        }
+        continue;
+      }
+
+      if (divisionsMap[bId]) continue;
+
+      const grpMatch = bId.match(/^(.*)_g\d+$/);
+      const rootId = grpMatch ? grpMatch[1] : bId;
+
+      if (!baseDivs[rootId]) {
+        delete nextBrackets[bId];
+        nextUpdatedAt[bId] = now;
+        changed = true;
+      } else if (mode === 'group4' && grpMatch && !hasBracketResult(nextBrackets[bId])) {
+        delete nextBrackets[bId];
+        nextUpdatedAt[bId] = now;
+        changed = true;
+      }
+    }
+  }
+
+  for (const divId of Object.keys(divisionsMap || {})) {
+    const div = divisionsMap[divId];
+    const existing = nextBrackets[divId];
+    if (!Array.isArray(existing) || existing.length === 0) continue;
+
+    if ((div.count || 0) === 0) {
+      if (pruneOrphans && !hasBracketResult(existing)) {
+        delete nextBrackets[divId];
+        delete nextBrackets[divId + '_repechage'];
+        nextUpdatedAt[divId] = now;
+        changed = true;
+      }
+      continue;
+    }
+
+    // In Official mode, avoid background churn on empty base shells when Group-4 pools already exist
+    // unless the base shell actually contains deleted/stale athletes.
+    if (
+      !pruneOrphans &&
+      mode !== 'group4' &&
+      groupKeysByRoot.has(divId) &&
+      !hasBracketResult(existing) &&
+      !hasStaleOrDeletedAthleteInBracket(existing, div.competitors)
+    ) {
+      continue;
+    }
+
+    const rec = reconcileDivisionBracket(existing, div.competitors);
+    if (rec.changed) {
+      changed = true;
+      nextUpdatedAt[divId] = now;
+      if (Array.isArray(rec.rounds) && rec.rounds.length > 0) {
+        nextBrackets[divId] = rec.rounds;
+      } else {
+        delete nextBrackets[divId];
+      }
+    }
+  }
+
+  return { changed, brackets: nextBrackets, bracketUpdatedAt: nextUpdatedAt };
+}
+
+function extractCanonicalBracketRoster(rounds, compById) {
+  const map = new Map();
+  if (!Array.isArray(rounds)) return [];
+  for (const r of rounds) {
+    if (!Array.isArray(r)) continue;
+    for (const m of r) {
+      for (const p of [m?.p1, m?.p2]) {
+        if (p?.id && !map.has(p.id)) {
+          map.set(p.id, compById.get(p.id) || p);
+        }
+      }
+    }
+  }
+  const mp = rounds[0]?.[0]?.manualPodium;
+  if (mp) {
+    for (const k of ['first', 'second', 'bronze1', 'bronze2']) {
+      const p = mp[k];
+      if (p?.id && !map.has(p.id)) {
+        map.set(p.id, compById.get(p.id) || p);
+      }
+    }
+  }
+  return Array.from(map.values());
+}
+
+function resolveDivMetaFromBracketOrId(rootId, baseDivs, roster) {
+  if (baseDivs && baseDivs[rootId]) {
+    return baseDivs[rootId];
+  }
+  const sample = (roster || []).find(Boolean);
+  const categoryType = sample?.categoryType || (rootId.includes('Freshers') ? 'Freshers' : 'Regular');
+  let event = sample?.event || 'Kyorugi';
+  if (!sample?.event) {
+    if (rootId.startsWith('Virtual_Taekwondo')) event = 'Virtual Taekwondo';
+    else if (rootId.startsWith('Speed_Kicking')) event = 'Speed Kicking';
+    else if (rootId.startsWith('Breaking')) event = 'Breaking';
+    else if (rootId.startsWith('Poomsae')) event = 'Poomsae';
+    else if (rootId.startsWith('Para')) event = 'Para K41/K44';
+    else if (rootId.startsWith('Dasara')) event = 'Dasara';
+  }
+  let gender = sample?.gender || 'Male';
+  if (!sample?.gender) {
+    if (rootId.includes('Mix_Pair')) gender = 'Mix Pair';
+    else if (rootId.includes('Male_Team')) gender = 'Male Team';
+    else if (rootId.includes('Female_Team')) gender = 'Female Team';
+    else if (rootId.includes('Senior_Boys')) gender = 'Senior Boys';
+    else if (rootId.includes('Senior_Girls')) gender = 'Senior Girls';
+    else if (rootId.includes('Mix_Gender')) gender = 'Mix Gender';
+    else if (rootId.includes('_Female_') || rootId.includes('Female')) gender = 'Female';
+  }
+  return {
+    id: rootId,
+    baseDivId: rootId,
+    name: rootId.replace(/_/g, ' '),
+    event,
+    categoryType,
+    gender,
+    ageCategory: sample?.ageCategory || 'Senior',
+    subCategory: sample?.subCategory || 'Individual',
+    weightClass: sample?.weightClass || ''
+  };
+}
+
+/**
+ * Builds the division map for ResultsView so completed/in-progress results from BOTH
+ * Official and Group-4 modes remain visible regardless of which tournamentMode is active.
+ */
+export function buildResultsDivisionsMap(baseDivs, divisionsMap, bracketsMap, competitorsList, mode) {
+  const out = { ...(divisionsMap || {}) };
+  const brks = bracketsMap && typeof bracketsMap === 'object' ? bracketsMap : {};
+  const compById = new Map();
+  (competitorsList || []).forEach(c => {
+    if (c && c.id) compById.set(c.id, c);
+  });
+
+  const groupKeysByRoot = new Map();
+  const rootsWithGroupResults = new Set();
+
+  for (const bId of Object.keys(brks)) {
+    if (bId.endsWith('_repechage')) continue;
+    const rounds = brks[bId];
+    if (!Array.isArray(rounds) || rounds.length === 0) continue;
+    const gm = bId.match(/^(.*)_g(\d+)$/);
+    if (gm) {
+      const rootId = gm[1];
+      if (!groupKeysByRoot.has(rootId)) groupKeysByRoot.set(rootId, []);
+      groupKeysByRoot.get(rootId).push(bId);
+      if (hasBracketResult(rounds)) {
+        rootsWithGroupResults.add(rootId);
+      }
+    }
+  }
+
+  if (mode !== 'group4') {
+    for (const rootId of rootsWithGroupResults) {
+      if (out[rootId] && !hasBracketResult(brks[rootId])) {
+        delete out[rootId];
+      }
+      const gKeys = groupKeysByRoot.get(rootId) || [];
+      gKeys.forEach(gId => {
+        const rounds = brks[gId];
+        if (!Array.isArray(rounds) || rounds.length === 0) return;
+        const roster = extractCanonicalBracketRoster(rounds, compById);
+        const meta = resolveDivMetaFromBracketOrId(rootId, baseDivs, roster);
+        const gm = gId.match(/_g(\d+)$/);
+        const gNum = gm ? Number(gm[1]) : 1;
+        out[gId] = {
+          ...meta,
+          id: gId,
+          baseDivId: rootId,
+          groupIndex: gNum,
+          totalGroups: gKeys.length,
+          name: `${meta.name} (Group ${gNum})`,
+          count: roster.length,
+          competitors: roster
+        };
+      });
+    }
+  } else {
+    for (const bId of Object.keys(brks)) {
+      if (bId.endsWith('_repechage') || out[bId]) continue;
+      const rounds = brks[bId];
+      if (!Array.isArray(rounds) || rounds.length === 0 || !hasBracketResult(rounds)) continue;
+      const roster = extractCanonicalBracketRoster(rounds, compById);
+      const gm = bId.match(/^(.*)_g(\d+)$/);
+      if (gm) {
+        const rootId = gm[1];
+        const gNum = Number(gm[2]) || 1;
+        const meta = resolveDivMetaFromBracketOrId(rootId, baseDivs, roster);
+        out[bId] = {
+          ...meta,
+          id: bId,
+          baseDivId: rootId,
+          groupIndex: gNum,
+          name: `${meta.name} (Group ${gNum})`,
+          count: roster.length,
+          competitors: roster
+        };
+      } else {
+        const meta = resolveDivMetaFromBracketOrId(bId, baseDivs, roster);
+        out[bId] = {
+          ...meta,
+          id: bId,
+          baseDivId: bId,
+          name: `${meta.name} (Combined Bracket)`,
+          count: roster.length,
+          competitors: roster
+        };
+      }
+    }
+  }
+
+  return out;
 }
 
 

@@ -16,7 +16,8 @@ import {
   removeCompetitorFromBracket,
   swapCompetitorsAcrossBrackets,
   replaceCompetitorInBracket,
-  reconcileDivisionBracket
+  reconcileBracketsWithDivisions,
+  buildResultsDivisionsMap
 } from './utils/bracketBuilder';
 import {
   getCompetitorDivision,
@@ -207,78 +208,6 @@ function computeDivisionsMap(competitorsList, mode, customGroupCountsMap) {
   });
 
   return { baseDivs, divisions: groupedDivs };
-}
-
-function reconcileBracketsWithDivisions(baseDivs, divisionsMap, bracketsMap, bracketUpdatedAtMap, mode, now) {
-  const nextBrackets = { ...(bracketsMap || {}) };
-  const nextUpdatedAt = { ...(bracketUpdatedAtMap || {}) };
-  let changed = false;
-
-  // First handle collapsed or orphaned brackets
-  for (const bId of Object.keys(nextBrackets)) {
-    if (bId.endsWith('_repechage')) {
-      const baseKey = bId.slice(0, -'_repechage'.length);
-      if (!divisionsMap[baseKey] && !baseDivs[baseKey]) {
-        delete nextBrackets[bId];
-        changed = true;
-      }
-      continue;
-    }
-
-    if (divisionsMap[bId]) continue;
-
-    const grpMatch = bId.match(/^(.*)_g\d+$/);
-    const rootId = grpMatch ? grpMatch[1] : bId;
-
-    // If category has 0 athletes total or its Group-4 pool vanished/collapsed, migrate or clean up
-    if (!baseDivs[rootId]) {
-      delete nextBrackets[bId];
-      nextUpdatedAt[bId] = now;
-      changed = true;
-    } else if (mode === 'group4' && grpMatch) {
-      if (bId === `${rootId}_g1` && divisionsMap[rootId] && !nextBrackets[rootId]) {
-        nextBrackets[rootId] = nextBrackets[bId];
-        nextUpdatedAt[rootId] = now;
-      }
-      delete nextBrackets[bId];
-      nextUpdatedAt[bId] = now;
-      changed = true;
-    } else if (mode === 'group4' && !grpMatch && divisionsMap[`${rootId}_g1`] && !nextBrackets[`${rootId}_g1`]) {
-      nextBrackets[`${rootId}_g1`] = nextBrackets[bId];
-      nextUpdatedAt[`${rootId}_g1`] = now;
-      delete nextBrackets[bId];
-      nextUpdatedAt[bId] = now;
-      changed = true;
-    }
-  }
-
-  // Reconcile every active division that has a generated bracket against its exact athlete roster
-  for (const divId of Object.keys(divisionsMap)) {
-    const div = divisionsMap[divId];
-    const existing = nextBrackets[divId];
-    if (!Array.isArray(existing) || existing.length === 0) continue;
-
-    if (div.count === 0) {
-      delete nextBrackets[divId];
-      delete nextBrackets[divId + '_repechage'];
-      nextUpdatedAt[divId] = now;
-      changed = true;
-      continue;
-    }
-
-    const rec = reconcileDivisionBracket(existing, div.competitors);
-    if (rec.changed) {
-      changed = true;
-      nextUpdatedAt[divId] = now;
-      if (Array.isArray(rec.rounds) && rec.rounds.length > 0) {
-        nextBrackets[divId] = rec.rounds;
-      } else {
-        delete nextBrackets[divId];
-      }
-    }
-  }
-
-  return { changed, brackets: nextBrackets, bracketUpdatedAt: nextUpdatedAt };
 }
 
 function buildSeedState(roomId) {
@@ -777,7 +706,8 @@ function FixturesWorkspace({
         prev.brackets,
         prev.bracketUpdatedAt,
         prev.tournamentMode,
-        now
+        now,
+        { pruneOrphans: hasDeletions }
       );
 
       return {
@@ -883,8 +813,15 @@ function FixturesWorkspace({
     [competitors, tournamentMode, customGroupCounts]
   );
 
-  // Self-heal any pre-existing or synced stale brackets so bracket names & rosters always match 1:1
+  // Results divisions map: preserves completed Official + Group-4 results simultaneously
+  const resultsDivisions = useMemo(
+    () => buildResultsDivisionsMap(baseDivisionsMap, divisions, brackets, competitors, tournamentMode),
+    [baseDivisionsMap, divisions, brackets, competitors, tournamentMode]
+  );
+
+  // Self-heal any pre-existing or synced stale brackets without deleting opposite-mode brackets
   useEffect(() => {
+    if (!competitors || competitors.length === 0) return;
     const now = Date.now();
     const { changed, brackets: reconciledBrackets, bracketUpdatedAt: reconciledTs } = reconcileBracketsWithDivisions(
       baseDivisionsMap,
@@ -892,7 +829,8 @@ function FixturesWorkspace({
       brackets,
       tournamentState.bracketUpdatedAt,
       tournamentMode,
-      now
+      now,
+      { pruneOrphans: false }
     );
     if (!changed) return;
     applyLocalMutation(prev => ({
@@ -900,7 +838,7 @@ function FixturesWorkspace({
       brackets: reconciledBrackets,
       bracketUpdatedAt: reconciledTs
     }), { immediatePush: false });
-  }, [baseDivisionsMap, divisions, brackets, tournamentState.bracketUpdatedAt, tournamentMode, applyLocalMutation]);
+  }, [competitors, baseDivisionsMap, divisions, brackets, tournamentState.bracketUpdatedAt, tournamentMode, applyLocalMutation]);
 
   // Cascading filter options derived from active divisions
   const tierAndEventDivs = useMemo(() => {
@@ -1019,6 +957,28 @@ function FixturesWorkspace({
   const renderDivisionFilterBar = () => (
     <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginTop: '0.5rem', marginBottom: '1rem', paddingBottom: '0.85rem', borderBottom: '1px solid var(--border-color)' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+        <div className="filter-pills-container">
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Mode:</span>
+          <button
+            type="button"
+            className={`filter-pill ${tournamentMode === 'official' ? 'active-blue' : ''}`}
+            onClick={() => handleSetTournamentMode('official')}
+            title="Official single-bracket mode (all athletes per division)"
+          >
+            Official
+          </button>
+          <button
+            type="button"
+            className={`filter-pill ${tournamentMode === 'group4' ? 'active-green' : ''}`}
+            onClick={() => handleSetTournamentMode('group4')}
+            title="Group-4 Pool mode (max 4 athletes per group)"
+          >
+            Group-4 Pools
+          </button>
+        </div>
+
+        <div style={{ width: '1px', height: '20px', backgroundColor: 'var(--border-color)' }} />
+
         <div className="filter-pills-container">
           <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Tier:</span>
           <button
@@ -2147,15 +2107,15 @@ function FixturesWorkspace({
     const sortedDivs = [...(targetDivs || [])]
       .filter(d => (d?.competitors?.length || 0) >= 1)
       .sort((a, b) => {
-      const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
-      if (tierCmp !== 0) return tierCmp;
-      const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
-      if (evCmp !== 0) return evCmp;
-      const ageA = AGE_ORDER_MAP[a.ageCategory] ?? 99;
-      const ageB = AGE_ORDER_MAP[b.ageCategory] ?? 99;
-      if (ageA !== ageB) return ageA - ageB;
-      return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
-    });
+        const tierCmp = (a.categoryType || 'Regular').localeCompare(b.categoryType || 'Regular');
+        if (tierCmp !== 0) return tierCmp;
+        const evCmp = (a.event || 'Kyorugi').localeCompare(b.event || 'Kyorugi');
+        if (evCmp !== 0) return evCmp;
+        const ageA = AGE_ORDER_MAP[a.ageCategory] ?? 99;
+        const ageB = AGE_ORDER_MAP[b.ageCategory] ?? 99;
+        if (ageA !== ageB) return ageA - ageB;
+        return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
+      });
 
     if (sortedDivs.length === 0 || pdfExportMode) return;
     setPdfExportMode(exportKey);
@@ -3044,7 +3004,7 @@ function FixturesWorkspace({
 
         {activeTab === 'results' && (
           <ResultsView
-            divisions={divisions}
+            divisions={resultsDivisions}
             brackets={brackets}
             divisionCourts={divisionCourts}
             totalCourts={totalCourts}

@@ -298,10 +298,6 @@ function CompetitorList({
 
   const handleCategoryTypeChange = (newTier) => {
     setCategoryType(newTier);
-    const desiredMode = newTier === 'Freshers' ? 'group4' : 'official';
-    if (setTournamentMode && desiredMode !== tournamentMode) {
-      setTournamentMode(desiredMode);
-    }
     const next = resolveValidSelection(event, newTier, subCategory, gender, ageCategory);
     setSubCategory(next.subCategory);
     setGender(next.gender);
@@ -384,10 +380,6 @@ function CompetitorList({
 
   const handleBulkCategoryTypeChange = (newTier) => {
     setBulkCategoryType(newTier);
-    const desiredMode = newTier === 'Freshers' ? 'group4' : 'official';
-    if (setTournamentMode && desiredMode !== tournamentMode) {
-      setTournamentMode(desiredMode);
-    }
     const next = resolveValidSelection(bulkEvent, newTier, bulkSubCategory, bulkGender, bulkAgeCategory);
     setBulkSubCategory(next.subCategory);
     setBulkGender(next.gender);
