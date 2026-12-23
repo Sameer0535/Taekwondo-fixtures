@@ -15,7 +15,8 @@ import {
   swapOrMoveCompetitorInBracket,
   removeCompetitorFromBracket,
   swapCompetitorsAcrossBrackets,
-  replaceCompetitorInBracket
+  replaceCompetitorInBracket,
+  reconcileDivisionBracket
 } from './utils/bracketBuilder';
 import {
   getCompetitorDivision,
@@ -133,6 +134,151 @@ function stripDemoDataFromState(rawState) {
       bracketUpdatedAt: cleanedBracketTs
     })
   };
+}
+
+function computeDivisionsMap(competitorsList, mode, customGroupCountsMap) {
+  const baseDivs = {};
+  (competitorsList || []).forEach(c => {
+    const {
+      divId,
+      divName,
+      event: compEvent,
+      categoryType: compTier,
+      gender: compGender,
+      ageCategory: compAge,
+      subCategory: compSubCat,
+      weightClass: compWeight
+    } = getCompetitorDivision(c);
+    if (!baseDivs[divId]) {
+      baseDivs[divId] = {
+        id: divId,
+        baseDivId: divId,
+        name: divName,
+        event: compEvent,
+        categoryType: compTier,
+        gender: compGender || 'Male',
+        ageCategory: compAge || 'Senior',
+        subCategory: compSubCat || 'Individual',
+        weightClass: compWeight || '',
+        count: 0,
+        competitors: []
+      };
+    }
+    baseDivs[divId].count++;
+    baseDivs[divId].competitors.push(c);
+  });
+
+  if (mode !== 'group4') {
+    return { baseDivs, divisions: baseDivs };
+  }
+
+  const groupedDivs = {};
+  Object.values(baseDivs).forEach(div => {
+    const minGroupCount = Number(customGroupCountsMap?.[div.id]) || 0;
+    const { pools, usesManualGroups } = buildGroup4Pools(div.competitors, 4, minGroupCount);
+    if (pools.length <= 1) {
+      groupedDivs[div.id] = {
+        ...div,
+        groupIndex: 1,
+        totalGroups: 1,
+        usesManualGroups
+      };
+      return;
+    }
+    pools.forEach(pool => {
+      const gId = `${div.id}_g${pool.groupIndex}`;
+      groupedDivs[gId] = {
+        id: gId,
+        baseDivId: div.id,
+        groupIndex: pool.groupIndex,
+        totalGroups: pools.length,
+        usesManualGroups,
+        name: `${div.name} (Group ${pool.groupIndex})`,
+        event: div.event,
+        categoryType: div.categoryType,
+        gender: div.gender,
+        ageCategory: div.ageCategory,
+        subCategory: div.subCategory,
+        weightClass: div.weightClass,
+        count: pool.competitors.length,
+        competitors: pool.competitors
+      };
+    });
+  });
+
+  return { baseDivs, divisions: groupedDivs };
+}
+
+function reconcileBracketsWithDivisions(baseDivs, divisionsMap, bracketsMap, bracketUpdatedAtMap, mode, now) {
+  const nextBrackets = { ...(bracketsMap || {}) };
+  const nextUpdatedAt = { ...(bracketUpdatedAtMap || {}) };
+  let changed = false;
+
+  // First handle collapsed or orphaned brackets
+  for (const bId of Object.keys(nextBrackets)) {
+    if (bId.endsWith('_repechage')) {
+      const baseKey = bId.slice(0, -'_repechage'.length);
+      if (!divisionsMap[baseKey] && !baseDivs[baseKey]) {
+        delete nextBrackets[bId];
+        changed = true;
+      }
+      continue;
+    }
+
+    if (divisionsMap[bId]) continue;
+
+    const grpMatch = bId.match(/^(.*)_g\d+$/);
+    const rootId = grpMatch ? grpMatch[1] : bId;
+
+    // If category has 0 athletes total or its Group-4 pool vanished/collapsed, migrate or clean up
+    if (!baseDivs[rootId]) {
+      delete nextBrackets[bId];
+      nextUpdatedAt[bId] = now;
+      changed = true;
+    } else if (mode === 'group4' && grpMatch) {
+      if (bId === `${rootId}_g1` && divisionsMap[rootId] && !nextBrackets[rootId]) {
+        nextBrackets[rootId] = nextBrackets[bId];
+        nextUpdatedAt[rootId] = now;
+      }
+      delete nextBrackets[bId];
+      nextUpdatedAt[bId] = now;
+      changed = true;
+    } else if (mode === 'group4' && !grpMatch && divisionsMap[`${rootId}_g1`] && !nextBrackets[`${rootId}_g1`]) {
+      nextBrackets[`${rootId}_g1`] = nextBrackets[bId];
+      nextUpdatedAt[`${rootId}_g1`] = now;
+      delete nextBrackets[bId];
+      nextUpdatedAt[bId] = now;
+      changed = true;
+    }
+  }
+
+  // Reconcile every active division that has a generated bracket against its exact athlete roster
+  for (const divId of Object.keys(divisionsMap)) {
+    const div = divisionsMap[divId];
+    const existing = nextBrackets[divId];
+    if (!Array.isArray(existing) || existing.length === 0) continue;
+
+    if (div.count === 0) {
+      delete nextBrackets[divId];
+      delete nextBrackets[divId + '_repechage'];
+      nextUpdatedAt[divId] = now;
+      changed = true;
+      continue;
+    }
+
+    const rec = reconcileDivisionBracket(existing, div.competitors);
+    if (rec.changed) {
+      changed = true;
+      nextUpdatedAt[divId] = now;
+      if (Array.isArray(rec.rounds) && rec.rounds.length > 0) {
+        nextBrackets[divId] = rec.rounds;
+      } else {
+        delete nextBrackets[divId];
+      }
+    }
+  }
+
+  return { changed, brackets: nextBrackets, bracketUpdatedAt: nextUpdatedAt };
 }
 
 function buildSeedState(roomId) {
@@ -591,7 +737,7 @@ function FixturesWorkspace({
     };
   }, [roomId, pullFromServer, flushPushToServer]);
 
-  // Wrapped setters passed to children (automatically stamp timestamps, enforce unique IDs, prune deleted brackets & trigger sync)
+  // Wrapped setters passed to children (automatically stamp timestamps, enforce unique IDs, reconcile deleted/edited athletes & trigger sync)
   const setCompetitors = useCallback((updater) => {
     const now = Date.now();
     applyLocalMutation(prev => {
@@ -599,9 +745,9 @@ function FixturesWorkspace({
       const nextComps = ensureUniqueCompetitors(Array.isArray(rawNext) ? rawNext : []);
       const prevIds = new Set((prev.competitors || []).map(c => c?.id).filter(Boolean));
       const nextIds = new Set(nextComps.map(c => c?.id).filter(Boolean));
-      const removedIds = [...prevIds].filter(id => !nextIds.has(id));
+      const hasDeletions = [...prevIds].some(id => !nextIds.has(id));
 
-      if (removedIds.length === 0) {
+      if (!hasDeletions && (prev.competitors || []).length === nextComps.length) {
         return {
           ...prev,
           competitors: nextComps,
@@ -609,58 +755,39 @@ function FixturesWorkspace({
         };
       }
 
-      const removedSet = new Set(removedIds);
-      const nextBrackets = { ...(prev.brackets || {}) };
-      const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+      const { baseDivs: nextBaseDivs, divisions: nextDivs } = computeDivisionsMap(
+        nextComps,
+        prev.tournamentMode,
+        prev.customGroupCounts
+      );
 
-      Object.keys(nextBrackets).forEach(bId => {
-        const rounds = nextBrackets[bId];
-        if (!Array.isArray(rounds) || rounds.length === 0) return;
-
-        // Collect all athlete objects currently inside Round 0 of this bracket
-        const bracketComps = [];
-        const seenInB = new Set();
-        rounds[0]?.forEach(m => {
-          [m?.p1, m?.p2].forEach(p => {
-            if (p && p.id && !seenInB.has(p.id)) {
-              seenInB.add(p.id);
-              bracketComps.push(p);
-            }
-          });
-        });
-
-        const affectedRemoved = removedIds.filter(rId => seenInB.has(rId));
-        if (affectedRemoved.length === 0) return;
-
-        const survivingInB = bracketComps.filter(c => !removedSet.has(c.id));
-        if (survivingInB.length === 0) {
-          delete nextBrackets[bId];
-          delete nextBrackets[bId + '_repechage'];
-          nextBracketUpdatedAt[bId] = now;
-        } else {
-          let updatedRounds = rounds;
-          let runningComps = bracketComps;
-          for (const remId of affectedRemoved) {
-            const remRes = removeCompetitorFromBracket(updatedRounds, runningComps, remId, false);
-            if (remRes.ok && Array.isArray(remRes.rounds) && remRes.rounds.length > 0) {
-              updatedRounds = remRes.rounds;
-              runningComps = runningComps.filter(c => c.id !== remId);
-            } else {
-              updatedRounds = generateBracket(survivingInB);
-              break;
-            }
-          }
-          nextBrackets[bId] = updatedRounds;
-          nextBracketUpdatedAt[bId] = now;
+      // Clean customGroupCounts for emptied categories
+      const nextCustomCounts = { ...(prev.customGroupCounts || {}) };
+      const nextCustomCountsTs = { ...(prev.customGroupCountsUpdatedAt || {}) };
+      for (const bId of Object.keys(nextCustomCounts)) {
+        if (!nextBaseDivs[bId]) {
+          delete nextCustomCounts[bId];
+          nextCustomCountsTs[bId] = now;
         }
-      });
+      }
+
+      const { changed: recChanged, brackets: reconciledBrackets, bracketUpdatedAt: reconciledTs } = reconcileBracketsWithDivisions(
+        nextBaseDivs,
+        nextDivs,
+        prev.brackets,
+        prev.bracketUpdatedAt,
+        prev.tournamentMode,
+        now
+      );
 
       return {
         ...prev,
         competitors: nextComps,
         competitorsUpdatedAt: now,
-        brackets: nextBrackets,
-        bracketUpdatedAt: nextBracketUpdatedAt
+        brackets: recChanged ? reconciledBrackets : prev.brackets,
+        bracketUpdatedAt: recChanged ? reconciledTs : prev.bracketUpdatedAt,
+        customGroupCounts: nextCustomCounts,
+        customGroupCountsUpdatedAt: nextCustomCountsTs
       };
     });
   }, [applyLocalMutation]);
@@ -751,77 +878,29 @@ function FixturesWorkspace({
 
   // Compute divisions dynamically — Strictly separating Regular and Freshers
   // In Group-4 mode, all categories (including all Freshers categories) split into max-4 pools
-  const divisions = useMemo(() => {
-    const baseDivs = {};
-    competitors.forEach(c => {
-      const {
-        divId,
-        divName,
-        event: compEvent,
-        categoryType: compTier,
-        gender: compGender,
-        ageCategory: compAge,
-        subCategory: compSubCat,
-        weightClass: compWeight
-      } = getCompetitorDivision(c);
-      if (!baseDivs[divId]) {
-        baseDivs[divId] = {
-          id: divId,
-          baseDivId: divId,
-          name: divName,
-          event: compEvent,
-          categoryType: compTier,
-          gender: compGender || 'Male',
-          ageCategory: compAge || 'Senior',
-          subCategory: compSubCat || 'Individual',
-          weightClass: compWeight || '',
-          count: 0,
-          competitors: []
-        };
-      }
-      baseDivs[divId].count++;
-      baseDivs[divId].competitors.push(c);
-    });
+  const { baseDivs: baseDivisionsMap, divisions } = useMemo(
+    () => computeDivisionsMap(competitors, tournamentMode, customGroupCounts),
+    [competitors, tournamentMode, customGroupCounts]
+  );
 
-    if (tournamentMode !== 'group4') {
-      return baseDivs;
-    }
-
-    const groupedDivs = {};
-    Object.values(baseDivs).forEach(div => {
-      const minGroupCount = Number(customGroupCounts?.[div.id]) || 0;
-      const { pools, usesManualGroups } = buildGroup4Pools(div.competitors, 4, minGroupCount);
-      if (pools.length <= 1) {
-        groupedDivs[div.id] = {
-          ...div,
-          groupIndex: 1,
-          totalGroups: 1,
-          usesManualGroups
-        };
-        return;
-      }
-      pools.forEach(pool => {
-        const gId = `${div.id}_g${pool.groupIndex}`;
-        groupedDivs[gId] = {
-          id: gId,
-          baseDivId: div.id,
-          groupIndex: pool.groupIndex,
-          totalGroups: pools.length,
-          usesManualGroups,
-          name: `${div.name} (Group ${pool.groupIndex})`,
-          event: div.event,
-          categoryType: div.categoryType,
-          gender: div.gender,
-          ageCategory: div.ageCategory,
-          subCategory: div.subCategory,
-          weightClass: div.weightClass,
-          count: pool.competitors.length,
-          competitors: pool.competitors
-        };
-      });
-    });
-    return groupedDivs;
-  }, [competitors, tournamentMode, customGroupCounts]);
+  // Self-heal any pre-existing or synced stale brackets so bracket names & rosters always match 1:1
+  useEffect(() => {
+    const now = Date.now();
+    const { changed, brackets: reconciledBrackets, bracketUpdatedAt: reconciledTs } = reconcileBracketsWithDivisions(
+      baseDivisionsMap,
+      divisions,
+      brackets,
+      tournamentState.bracketUpdatedAt,
+      tournamentMode,
+      now
+    );
+    if (!changed) return;
+    applyLocalMutation(prev => ({
+      ...prev,
+      brackets: reconciledBrackets,
+      bracketUpdatedAt: reconciledTs
+    }), { immediatePush: false });
+  }, [baseDivisionsMap, divisions, brackets, tournamentState.bracketUpdatedAt, tournamentMode, applyLocalMutation]);
 
   // Cascading filter options derived from active divisions
   const tierAndEventDivs = useMemo(() => {

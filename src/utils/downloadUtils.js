@@ -299,11 +299,11 @@ export function exportBracketSvg({
       parts.push(`<rect x="${x}" y="${blueY}" width="4" height="${ROW_H}" fill="#2563eb" />`);
       parts.push(`<line x1="${x}" y1="${blueY + ROW_H}" x2="${x + COL_W}" y2="${blueY + ROW_H}" stroke="#e2e8f0" stroke-width="1" />`);
 
-      const p1Label = match.p1 ? truncateText(match.p1.name, 25) : placeholderFn(true, match);
+      const p1Label = match.p1 ? truncateText(match.p1.name, 31) : placeholderFn(true, match);
       const p1Cls = p1Won ? 'comp-winner' : (p1Lost ? 'comp-loser' : 'comp-name');
       parts.push(`<text x="${x + 12}" y="${blueY + 17}" class="font ${p1Cls}">${escapeXml(p1Label)}</text>`);
       if (match.p1?.club) {
-        parts.push(`<text x="${x + 12}" y="${blueY + 31}" class="font comp-club">${escapeXml(truncateText(match.p1.club, 30))}</text>`);
+        parts.push(`<text x="${x + 12}" y="${blueY + 31}" class="font comp-club">${escapeXml(truncateText(match.p1.club, 35))}</text>`);
       }
       if (match.status === 'completed' && match.score1 !== null && match.score1 !== undefined) {
         parts.push(`<text x="${x + COL_W - 10}" y="${blueY + 23}" text-anchor="end" class="score-blue">${escapeXml(match.score1)}</text>`);
@@ -317,11 +317,11 @@ export function exportBracketSvg({
       }
       parts.push(`<rect x="${x}" y="${redY}" width="4" height="${ROW_H}" fill="#dc2626" />`);
 
-      const p2Label = match.p2 ? truncateText(match.p2.name, 25) : placeholderFn(false, match);
+      const p2Label = match.p2 ? truncateText(match.p2.name, 31) : placeholderFn(false, match);
       const p2Cls = p2Won ? 'comp-winner' : (p2Lost ? 'comp-loser' : 'comp-name');
       parts.push(`<text x="${x + 12}" y="${redY + 17}" class="font ${p2Cls}">${escapeXml(p2Label)}</text>`);
       if (match.p2?.club) {
-        parts.push(`<text x="${x + 12}" y="${redY + 31}" class="font comp-club">${escapeXml(truncateText(match.p2.club, 30))}</text>`);
+        parts.push(`<text x="${x + 12}" y="${redY + 31}" class="font comp-club">${escapeXml(truncateText(match.p2.club, 35))}</text>`);
       }
       if (match.status === 'completed' && match.score2 !== null && match.score2 !== undefined) {
         parts.push(`<text x="${x + COL_W - 10}" y="${redY + 23}" text-anchor="end" class="score-red">${escapeXml(match.score2)}</text>`);

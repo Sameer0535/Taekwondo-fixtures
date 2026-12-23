@@ -676,27 +676,29 @@ body {
 /* Text layouts inside match rows */
 .comp-name-line {
   font-weight: 500;
+  font-size: 0.76rem;
+  line-height: 1.18;
   color: var(--text-main);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 160px;
+  max-width: 100%;
 }
 
 .comp-club-line {
-  font-size: 0.65rem;
+  font-size: 0.64rem;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 160px;
+  max-width: 100%;
 }
 
 .comp-flag-box {
   display: flex;
   align-items: center;
   margin-left: auto;
-  margin-right: 0.5rem;
+  margin-right: 0.7rem;
 }
 
 /* Competitor states once completed */

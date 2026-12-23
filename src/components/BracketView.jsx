@@ -781,7 +781,7 @@ function BracketView({
                       position: 'absolute',
                       top: `${match.y}px`,
                       left: 0,
-                      width: '260px',
+                      width: `${COL_W}px`,
                       height: `${CARD_H}px`
                     }}
                   >
@@ -820,7 +820,7 @@ function BracketView({
                         >
                           <div className="comp-bar blue-bar"></div>
                           
-                          <div style={{ flex: 1, paddingLeft: '0.75rem', overflow: 'hidden' }}>
+                          <div style={{ flex: 1, minWidth: 0, paddingLeft: '0.65rem', paddingRight: '0.25rem', overflow: 'hidden' }} title={match.p1 ? `${match.p1.name} (${match.p1.club || 'Independent'})` : ''}>
                             <div className="comp-name-line">
                               {match.p1 ? match.p1.name : getFeedingPlaceholder(true, match)}
                             </div>
@@ -859,7 +859,7 @@ function BracketView({
                         >
                           <div className="comp-bar red-bar"></div>
                           
-                          <div style={{ flex: 1, paddingLeft: '0.75rem', overflow: 'hidden' }}>
+                          <div style={{ flex: 1, minWidth: 0, paddingLeft: '0.65rem', paddingRight: '0.25rem', overflow: 'hidden' }} title={match.p2 ? `${match.p2.name} (${match.p2.club || 'Independent'})` : ''}>
                             <div className="comp-name-line">
                               {match.p2 ? match.p2.name : getFeedingPlaceholder(false, match)}
                             </div>

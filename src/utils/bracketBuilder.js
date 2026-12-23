@@ -1292,6 +1292,221 @@ export function replaceCompetitorInBracket(existingRounds, oldCompId, newComp) {
   return cloned;
 }
 
+/**
+ * Reconciles an already-generated division bracket against the authoritative `divCompetitors`
+ * list so deleted/moved competitors never stay behind as ghosts and missing competitors appear
+ * cleanly without disturbing valid existing pairings or completed matches unnecessarily.
+ */
+export function reconcileDivisionBracket(existingRounds, divCompetitors) {
+  if (!Array.isArray(existingRounds) || existingRounds.length === 0) {
+    return { changed: false, rounds: existingRounds };
+  }
+
+  const divComps = Array.isArray(divCompetitors) ? divCompetitors : [];
+  if (divComps.length === 0) {
+    return { changed: true, rounds: [] };
+  }
+
+  const compById = new Map();
+  divComps.forEach(c => {
+    if (c && c.id) compById.set(c.id, c);
+  });
+
+  const round0Original = existingRounds[0] || [];
+  const seenBracketIds = new Set();
+  let hasExtraOrDup = false;
+  let hasMetaDiff = false;
+
+  for (const m of round0Original) {
+    for (const key of ['p1', 'p2']) {
+      const p = m?.[key];
+      if (!p) continue;
+      const canonical = p.id ? compById.get(p.id) : null;
+      if (!canonical || seenBracketIds.has(p.id)) {
+        hasExtraOrDup = true;
+      } else {
+        seenBracketIds.add(p.id);
+        if (
+          (canonical.name || '') !== (p.name || '') ||
+          (canonical.club || '') !== (p.club || '') ||
+          (canonical.country || '') !== (p.country || '')
+        ) {
+          hasMetaDiff = true;
+        }
+      }
+    }
+  }
+
+  // Also ensure Round 1+ doesn't carry orphan deleted athletes
+  if (!hasExtraOrDup) {
+    for (let r = 1; r < existingRounds.length; r++) {
+      for (const m of existingRounds[r] || []) {
+        for (const p of [m?.p1, m?.p2]) {
+          if (p && (!p.id || !compById.has(p.id))) {
+            hasExtraOrDup = true;
+            break;
+          }
+        }
+        if (m?.winnerId && !compById.has(m.winnerId)) {
+          hasExtraOrDup = true;
+          break;
+        }
+      }
+      if (hasExtraOrDup) break;
+    }
+  }
+
+  const missingComps = divComps.filter(c => c?.id && !seenBracketIds.has(c.id));
+  const mpOrig = existingRounds[0]?.[0]?.manualPodium;
+  const mpHasStale = Boolean(
+    mpOrig &&
+    ['first', 'second', 'bronze1', 'bronze2'].some(k => mpOrig[k]?.id && !compById.has(mpOrig[k].id))
+  );
+
+  if (!hasExtraOrDup && !hasMetaDiff && missingComps.length === 0 && !mpHasStale) {
+    return { changed: false, rounds: existingRounds };
+  }
+
+  if (divComps.length === 1) {
+    return { changed: true, rounds: generateBracket(divComps) };
+  }
+
+  const targetSize = 1 << Math.ceil(Math.log2(divComps.length));
+  const currentSlots = round0Original.length * 2;
+  const hasRealScores = hasRealCompletedMatches(existingRounds);
+
+  if ((!hasRealScores && currentSlots !== targetSize) || currentSlots < divComps.length) {
+    const fresh = generateBracket(divComps);
+    if (mpOrig && fresh[0]?.[0]) {
+      const cleanedMp = {
+        first: mpOrig.first?.id && compById.has(mpOrig.first.id) ? compactPodiumCompetitor(compById.get(mpOrig.first.id)) : null,
+        second: mpOrig.second?.id && compById.has(mpOrig.second.id) ? compactPodiumCompetitor(compById.get(mpOrig.second.id)) : null,
+        bronze1: mpOrig.bronze1?.id && compById.has(mpOrig.bronze1.id) ? compactPodiumCompetitor(compById.get(mpOrig.bronze1.id)) : null,
+        bronze2: mpOrig.bronze2?.id && compById.has(mpOrig.bronze2.id) ? compactPodiumCompetitor(compById.get(mpOrig.bronze2.id)) : null,
+        clearedSlots: mpOrig.clearedSlots ? { ...mpOrig.clearedSlots } : {},
+        updatedAt: Date.now()
+      };
+      if (cleanedMp.first || cleanedMp.second || cleanedMp.bronze1 || cleanedMp.bronze2) {
+        fresh[0][0].manualPodium = cleanedMp;
+        applyManualPodiumPropagation(fresh);
+      }
+    }
+    return { changed: true, rounds: fresh };
+  }
+
+  const cloned = JSON.parse(JSON.stringify(existingRounds));
+  const round0 = cloned[0] || [];
+  const keptIds = new Set();
+
+  for (let mIdx = 0; mIdx < round0.length; mIdx++) {
+    const match = round0[mIdx];
+    let removedFromThisMatch = false;
+    for (const key of ['p1', 'p2']) {
+      const p = match[key];
+      if (!p) continue;
+      const canonical = p.id ? compById.get(p.id) : null;
+      if (canonical && !keptIds.has(canonical.id)) {
+        keptIds.add(canonical.id);
+        match[key] = { ...canonical };
+      } else {
+        match[key] = null;
+        removedFromThisMatch = true;
+      }
+    }
+    if (removedFromThisMatch && isRealScoredMatch(match)) {
+      match.winnerId = null;
+      match.score1 = null;
+      match.score2 = null;
+      match.winType = null;
+      match.roundScores = null;
+      match.status = 'pending';
+      match.updatedAt = Date.now();
+    }
+  }
+
+  // Clear any higher-round scored match whose winner was deleted
+  for (let r = 1; r < cloned.length; r++) {
+    for (const m of cloned[r] || []) {
+      if (m && m.winnerId && !compById.has(m.winnerId)) {
+        m.winnerId = null;
+        m.score1 = null;
+        m.score2 = null;
+        m.winType = null;
+        m.roundScores = null;
+        m.status = 'pending';
+        m.updatedAt = Date.now();
+        delete m.isPodiumPlaced;
+      }
+    }
+  }
+
+  // Insert missing athletes cleanly into available open slots in Round 0
+  const stillMissing = divComps.filter(c => c?.id && !keptIds.has(c.id));
+  if (stillMissing.length > 0) {
+    const round1 = cloned[1] || [];
+    const openSlots = [];
+    for (let mIdx = 0; mIdx < round0.length; mIdx++) {
+      const m = round0[mIdx];
+      const nextM = round1[Math.floor(mIdx / 2)];
+      if (isRealScoredMatch(m) || isRealScoredMatch(nextM)) continue;
+      if (!m.p1) openSlots.push({ mIdx, key: 'p1' });
+      if (!m.p2) openSlots.push({ mIdx, key: 'p2' });
+    }
+    if (openSlots.length < stillMissing.length) {
+      return { changed: true, rounds: generateBracket(divComps) };
+    }
+    for (const missingComp of stillMissing) {
+      const clubLow = (missingComp.club || 'Independent').trim().toLowerCase();
+      let pickIdx = openSlots.findIndex(slot => {
+        const otherKey = slot.key === 'p1' ? 'p2' : 'p1';
+        const partner = round0[slot.mIdx]?.[otherKey];
+        if (!partner) return true;
+        const otherClub = (partner.club || 'Independent').trim().toLowerCase();
+        return clubLow === 'independent' || otherClub === 'independent' || clubLow !== otherClub;
+      });
+      if (pickIdx === -1) pickIdx = 0;
+      const picked = openSlots.splice(pickIdx, 1)[0];
+      round0[picked.mIdx][picked.key] = { ...missingComp };
+      keptIds.add(missingComp.id);
+    }
+  }
+
+  if (cloned[0]?.[0]?.manualPodium) {
+    const mp = { ...cloned[0][0].manualPodium };
+    let mpChanged = false;
+    for (const k of ['first', 'second', 'bronze1', 'bronze2']) {
+      const curComp = mp[k];
+      if (!curComp) continue;
+      const canonical = curComp.id ? compById.get(curComp.id) : null;
+      if (!canonical) {
+        mp[k] = null;
+        mpChanged = true;
+      } else if (
+        (canonical.name || '') !== (curComp.name || '') ||
+        (canonical.club || '') !== (curComp.club || '')
+      ) {
+        mp[k] = compactPodiumCompetitor(canonical);
+        mpChanged = true;
+      }
+    }
+    if (mpChanged) {
+      mp.updatedAt = Date.now();
+      cloned[0][0].manualPodium = mp;
+    }
+  }
+
+  rebuildBracketState(cloned);
+  assignActiveMatchNumbers(cloned);
+  if (cloned[0]?.[0]?.manualPodium) {
+    applyManualPodiumPropagation(cloned);
+  }
+  if (cloned[0]?.[0]) {
+    cloned[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  return { changed: true, rounds: cloned };
+}
+
 
 
 
