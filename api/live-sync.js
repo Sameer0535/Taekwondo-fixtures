@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { mergeDivisionRounds } from '../src/utils/bracketBuilder.js';
+import { mergeDivisionRounds, hasBracketResult } from '../src/utils/bracketBuilder.js';
 import {
   getPostgresConnectionString,
   queryPostgresSql,
@@ -31,6 +31,10 @@ function roomMetaBlobPath(room) {
 
 function roomStateBlobPath(room) {
   return `${BLOB_SYNC_PREFIX}${room}/state.json`;
+}
+
+function roomBackupBlobPath(room, name) {
+  return `${BLOB_SYNC_PREFIX}${room}/backups/${name}.json`;
 }
 
 function sanitizeRoomId(raw) {
@@ -194,21 +198,68 @@ async function readRoomRecord(room, { maxMemoryCacheMs = 2000 } = {}) {
   }
 }
 
-async function writeRoomRecord(room, record) {
+const lastBackupTracker = new Map();
+
+async function writeRoomRecord(room, record, backupOptions = {}) {
+  const { previousRecord = null, forcePreChangeBackup = false } = backupOptions || {};
   const cfg = getStorageConfig();
   memoryStore.set(room, record);
 
   if (cfg.mode === 'blob') {
     try {
+      const nowMs = Date.now();
+      const prevTracker = lastBackupTracker.get(room) || { ts: 0, halfDayTag: '' };
+      let lastBackupAt = prevTracker.ts;
+      let lastHalfDayTag = prevTracker.halfDayTag;
+
+      // Also check existing meta.json if container just cold-started
+      if (lastBackupAt === 0 || !lastHalfDayTag) {
+        try {
+          const prevMeta = await readBlobJson(roomMetaBlobPath(room), { maxMemoryCacheMs: 60000 });
+          if (prevMeta) {
+            lastBackupAt = Number(prevMeta.lastBackupAt) || 0;
+            lastHalfDayTag = String(prevMeta.lastHalfDayTag || '');
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      const dNow = new Date(nowMs);
+      const curHalfDayTag = `${dNow.toISOString().slice(0, 10)}_${dNow.getUTCHours() < 12 ? 'AM' : 'PM'}`;
+      const needsRollingBackup = (nowMs - lastBackupAt) >= 10 * 60 * 1000;
+      const needsHalfDayBackup = curHalfDayTag !== lastHalfDayTag;
+
       const metaPayload = {
         version: Number(record?.version) || 0,
-        updatedAt: Number(record?.updatedAt) || Date.now(),
-        updatedBy: record?.updatedBy || 'unknown'
+        updatedAt: Number(record?.updatedAt) || nowMs,
+        updatedBy: record?.updatedBy || 'unknown',
+        lastBackupAt: needsRollingBackup ? nowMs : lastBackupAt,
+        lastHalfDayTag: needsHalfDayBackup ? curHalfDayTag : lastHalfDayTag
       };
-      await Promise.all([
+
+      const writes = [
         writeBlobJson(roomStateBlobPath(room), record),
         writeBlobJson(roomMetaBlobPath(room), metaPayload)
-      ]);
+      ];
+
+      if (forcePreChangeBackup && previousRecord && previousRecord.state) {
+        writes.push(writeBlobJson(roomBackupBlobPath(room, 'pre_reset'), previousRecord));
+      }
+      if (needsRollingBackup) {
+        const slot = Math.floor(nowMs / (10 * 60 * 1000)) % 12;
+        writes.push(writeBlobJson(roomBackupBlobPath(room, `slot_${slot}`), record));
+      }
+      if (needsHalfDayBackup) {
+        writes.push(writeBlobJson(roomBackupBlobPath(room, `snapshot_${curHalfDayTag}`), record));
+      }
+
+      lastBackupTracker.set(room, {
+        ts: metaPayload.lastBackupAt,
+        halfDayTag: metaPayload.lastHalfDayTag
+      });
+
+      await Promise.all(writes);
       return 'blob';
     } catch (err) {
       console.error('[live-sync] Blob write failed, using temp file fallback:', err?.message);
@@ -341,6 +392,22 @@ export function mergeServerState(existing, incoming) {
         mergedBrackets[divId] = cVal;
       }
       if (cTs > 0) mergedBracketUpdatedAt[divId] = cTs;
+    }
+  }
+
+  // Prevent any non-reset sync from accidentally wiping >= 3 existing scored brackets
+  const droppedScoredKeys = [];
+  for (const divId of Object.keys(curBrackets)) {
+    const cVal = curBrackets[divId];
+    if (cVal && hasBracketResult(cVal) && (!mergedBrackets[divId] || !hasBracketResult(mergedBrackets[divId]))) {
+      droppedScoredKeys.push(divId);
+    }
+  }
+  if (droppedScoredKeys.length >= 3) {
+    console.warn(`[live-sync] Preserved ${droppedScoredKeys.length} scored brackets against accidental non-reset wipe`);
+    for (const divId of droppedScoredKeys) {
+      mergedBrackets[divId] = curBrackets[divId];
+      if (Number(curBTs[divId]) > 0) mergedBracketUpdatedAt[divId] = Number(curBTs[divId]);
     }
   }
 
@@ -565,7 +632,16 @@ export default async function handler(req, res) {
         state: statePayload
       });
 
-      const actualMode = await writeRoomRecord(targetRoom, merged);
+      const isResetOrDrop = Boolean(
+        existing?.state && (
+          Number(merged?.state?.resetAt || 0) > Number(existing.state.resetAt || 0) ||
+          Object.keys(merged?.state?.brackets || {}).length + 2 < Object.keys(existing.state.brackets || {}).length
+        )
+      );
+      const actualMode = await writeRoomRecord(targetRoom, merged, {
+        previousRecord: existing,
+        forcePreChangeBackup: isResetOrDrop
+      });
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json');

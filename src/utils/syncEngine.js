@@ -1,5 +1,5 @@
 // Multi-Device & Multi-Tab Conflict-Free Tournament Sync Engine
-import { mergeDivisionRounds } from './bracketBuilder.js';
+import { mergeDivisionRounds, hasBracketResult } from './bracketBuilder.js';
 
 const CLIENT_ID_KEY = 'tkd_sync_client_id_v1';
 const ROOM_ID_KEY = 'tkd_sync_room_v1';
@@ -151,6 +151,21 @@ export function mergeTournamentState(local, remote) {
         mergedBrackets[divId] = val;
       }
       if (lTs > 0) mergedBracketUpdatedAt[divId] = lTs;
+    }
+  }
+
+  // Guard against accidental bulk loss of >= 3 scored brackets during non-reset merges
+  const lostLocalScored = [];
+  for (const divId of Object.keys(localBrackets)) {
+    const lVal = localBrackets[divId];
+    if (lVal && hasBracketResult(lVal) && (!mergedBrackets[divId] || !hasBracketResult(mergedBrackets[divId]))) {
+      lostLocalScored.push(divId);
+    }
+  }
+  if (lostLocalScored.length >= 3) {
+    for (const divId of lostLocalScored) {
+      mergedBrackets[divId] = localBrackets[divId];
+      if (Number(localBTs[divId]) > 0) mergedBracketUpdatedAt[divId] = Number(localBTs[divId]);
     }
   }
 

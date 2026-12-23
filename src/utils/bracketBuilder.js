@@ -1650,13 +1650,61 @@ export function reconcileBracketsWithDivisions(
       continue;
     }
 
+    const rootId = div.baseDivId || divId.replace(/_g\d+$/, '');
+    const sameCategoryComps = baseDivs[rootId]?.competitors || div.competitors || [];
+    const hasProgress = hasBracketResult(existing);
+
+    // Protect ANY scored bracket (Group-4 or Official): if all athletes in the bracket still exist
+    // in the category (no deletion or category change), NEVER wipe/strip scores or re-pool it!
+    if (hasProgress) {
+      if (!hasStaleOrDeletedAthleteInBracket(existing, sameCategoryComps)) {
+        continue;
+      }
+      // An athlete inside this scored bracket was actually deleted or moved out of the category:
+      // preserve every surviving athlete already placed in this bracket rather than stripping poolmates.
+      const existingValidComps = [];
+      const sameCatMap = new Map();
+      sameCategoryComps.forEach(c => {
+        if (c?.id) sameCatMap.set(c.id, c);
+      });
+      const seenInBrk = new Set();
+      for (const m of existing[0] || []) {
+        for (const p of [m?.p1, m?.p2]) {
+          if (p?.id && sameCatMap.has(p.id) && !seenInBrk.has(p.id)) {
+            seenInBrk.add(p.id);
+            existingValidComps.push(sameCatMap.get(p.id));
+          }
+        }
+      }
+      const mpExisting = existing[0]?.[0]?.manualPodium;
+      if (mpExisting) {
+        for (const k of ['first', 'second', 'bronze1', 'bronze2']) {
+          const p = mpExisting[k];
+          if (p?.id && sameCatMap.has(p.id) && !seenInBrk.has(p.id)) {
+            seenInBrk.add(p.id);
+            existingValidComps.push(sameCatMap.get(p.id));
+          }
+        }
+      }
+      const recScored = reconcileDivisionBracket(existing, existingValidComps);
+      if (recScored.changed) {
+        changed = true;
+        nextUpdatedAt[divId] = now;
+        if (Array.isArray(recScored.rounds) && recScored.rounds.length > 0) {
+          nextBrackets[divId] = recScored.rounds;
+        } else {
+          delete nextBrackets[divId];
+        }
+      }
+      continue;
+    }
+
     // In Official mode, avoid background churn on empty base shells when Group-4 pools already exist
     // unless the base shell actually contains deleted/stale athletes.
     if (
       !pruneOrphans &&
       mode !== 'group4' &&
       groupKeysByRoot.has(divId) &&
-      !hasBracketResult(existing) &&
       !hasStaleOrDeletedAthleteInBracket(existing, div.competitors)
     ) {
       continue;
@@ -1772,10 +1820,15 @@ export function buildResultsDivisionsMap(baseDivs, divisionsMap, bracketsMap, co
 
   if (mode !== 'group4') {
     for (const rootId of rootsWithGroupResults) {
-      if (out[rootId] && !hasBracketResult(brks[rootId])) {
+      const gKeys = groupKeysByRoot.get(rootId) || [];
+      const baseHasResults = Boolean(out[rootId] && hasBracketResult(brks[rootId]));
+      // If user re-created/scored Official base bracket and only a single legacy _g1 orphan exists, keep Official cleanly
+      if (baseHasResults && gKeys.length === 1) {
+        continue;
+      }
+      if (out[rootId] && !baseHasResults) {
         delete out[rootId];
       }
-      const gKeys = groupKeysByRoot.get(rootId) || [];
       gKeys.forEach(gId => {
         const rounds = brks[gId];
         if (!Array.isArray(rounds) || rounds.length === 0) return;

@@ -1753,15 +1753,6 @@ function FixturesWorkspace({
         oldDivIdByOrigGroupNo[sib.groupIndex || 1] = sib.id;
       });
 
-      delete nextBrackets[targetBaseId];
-      delete nextBrackets[targetBaseId + '_repechage'];
-      nextBracketUpdatedAt[targetBaseId] = now;
-      siblingDivs.forEach(sib => {
-        delete nextBrackets[sib.id];
-        delete nextBrackets[sib.id + '_repechage'];
-        nextBracketUpdatedAt[sib.id] = now;
-      });
-
       const resolvePoolRounds = (oldId) => {
         if (oldId === sourceDivisionId) return nextSourceRounds;
         if (oldId === targetDivisionId) return nextTargetRounds;
@@ -1770,22 +1761,44 @@ function FixturesWorkspace({
           : null;
       };
 
+      const assignedKeys = new Set();
       if (nextPools.length === 1) {
-        const singleRounds = resolvePoolRounds(oldDivIdByOrigGroupNo[nextPools[0].originalGroupNo]);
+        const oldId = oldDivIdByOrigGroupNo[nextPools[0].originalGroupNo];
+        const singleRounds = resolvePoolRounds(oldId);
         if (singleRounds && singleRounds.length > 0) {
           nextBrackets[targetBaseId] = singleRounds;
-          nextBracketUpdatedAt[targetBaseId] = now;
+          if (oldId !== targetBaseId || oldId === sourceDivisionId || oldId === targetDivisionId) {
+            nextBracketUpdatedAt[targetBaseId] = now;
+          }
+          assignedKeys.add(targetBaseId);
         }
       } else {
         nextPools.forEach(pool => {
           const newGId = `${targetBaseId}_g${pool.groupIndex}`;
-          const poolRounds = resolvePoolRounds(oldDivIdByOrigGroupNo[pool.originalGroupNo]);
+          const oldId = oldDivIdByOrigGroupNo[pool.originalGroupNo];
+          const poolRounds = resolvePoolRounds(oldId);
           if (poolRounds && poolRounds.length > 0) {
             nextBrackets[newGId] = poolRounds;
-            nextBracketUpdatedAt[newGId] = now;
+            if (oldId !== newGId || oldId === sourceDivisionId || oldId === targetDivisionId) {
+              nextBracketUpdatedAt[newGId] = now;
+            }
+            assignedKeys.add(newGId);
           }
         });
       }
+
+      if (!assignedKeys.has(targetBaseId) && prev.brackets[targetBaseId]) {
+        delete nextBrackets[targetBaseId];
+        delete nextBrackets[targetBaseId + '_repechage'];
+        nextBracketUpdatedAt[targetBaseId] = now;
+      }
+      siblingDivs.forEach(sib => {
+        if (!assignedKeys.has(sib.id) && prev.brackets[sib.id]) {
+          delete nextBrackets[sib.id];
+          delete nextBrackets[sib.id + '_repechage'];
+          nextBracketUpdatedAt[sib.id] = now;
+        }
+      });
 
       return {
         ...prev,
