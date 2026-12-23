@@ -39,7 +39,11 @@ function BracketView({
   onOpenAddPlayers,
   onOpenManagePlayers,
   onCrossDivisionDrop,
-  hideHeaderTitle = false
+  hideHeaderTitle = false,
+  sharedShiftMode = null,
+  sharedShiftSource = null,
+  onToggleSharedShift = null,
+  onSharedShiftSelect = null
 }) {
   const [selectedMatch, setSelectedMatch] = useState(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -52,6 +56,8 @@ function BracketView({
   const [shiftMode, setShiftMode] = useState(false);
   const [shiftSource, setShiftSource] = useState(null);
   const dragStartRafRef = useRef(null);
+  const effectiveShiftMode = sharedShiftMode !== null ? Boolean(sharedShiftMode) : shiftMode;
+  const effectiveShiftSource = sharedShiftMode !== null ? sharedShiftSource : shiftSource;
 
   // Zoom & Pan State
   const [scale, setScale] = useState(1);
@@ -436,9 +442,19 @@ function BracketView({
   };
 
   const handleShiftSlotClick = (e, comp, matchId, side) => {
-    if (!shiftMode) return;
+    if (!effectiveShiftMode) return;
     e.preventDefault();
     e.stopPropagation();
+
+    if (onSharedShiftSelect && sharedShiftMode !== null) {
+      onSharedShiftSelect({
+        divisionId,
+        competitor: comp || null,
+        matchId,
+        side
+      });
+      return;
+    }
 
     if (!shiftSource) {
       if (!comp) return;
@@ -599,16 +615,22 @@ function BracketView({
           )}
           <button
             type="button"
-            className={`btn btn-sm ${shiftMode ? 'btn-primary' : 'btn-secondary'}`}
-            style={shiftMode ? { boxShadow: '0 0 0 2px rgba(79, 70, 229, 0.25)' } : { borderColor: '#6366f1', color: '#4338ca', backgroundColor: '#eef2ff' }}
+            className={`btn btn-sm ${effectiveShiftMode ? 'btn-primary' : 'btn-secondary'}`}
+            style={effectiveShiftMode ? { boxShadow: '0 0 0 2px rgba(79, 70, 229, 0.25)' } : { borderColor: '#6366f1', color: '#4338ca', backgroundColor: '#eef2ff' }}
             onClick={() => {
-              setShiftMode(prev => !prev);
-              setShiftSource(null);
+              if (onToggleSharedShift) {
+                onToggleSharedShift();
+              } else {
+                setShiftMode(prev => !prev);
+                setShiftSource(null);
+              }
             }}
-            title="Click two players (or a player and an open slot) to swap/shift without dragging"
+            title="Click two players (or a player and an open slot/group) to swap/shift without dragging"
           >
-            {shiftMode
-              ? (shiftSource ? `Moving: ${shiftSource.name} (Click Target)` : 'Shift Mode: Pick Player')
+            {effectiveShiftMode
+              ? (effectiveShiftSource
+                ? `Moving: ${effectiveShiftSource.competitorName || effectiveShiftSource.name} (Click Target)`
+                : 'Shift Mode: Pick Player')
               : 'Shift / Swap'}
           </button>
           {onRegenerate && (
@@ -766,10 +788,10 @@ function BracketView({
                     <div 
                       className={`match-card ${hasHoveredComp ? 'path-highlighted' : ''}`}
                       onClick={() => {
-                        if (shiftMode) return;
+                        if (effectiveShiftMode) return;
                         setSelectedMatch(match);
                       }}
-                      title={shiftMode ? 'Click an athlete or open slot to shift/swap' : getMatchTooltip(match)}
+                      title={effectiveShiftMode ? 'Click an athlete or open slot to shift/swap' : getMatchTooltip(match)}
                     >
                       {/* Top label: Match Number + Round Name */}
                       <div className="match-info-bar">
@@ -784,8 +806,8 @@ function BracketView({
                       <>
                         {/* Blue Corner Row */}
                         <div 
-                          className={`${getCompetitorClass(match, match.p1, 'blue')} ${match.p1 !== null ? 'draggable-comp' : ''} ${dragOverSlotKey === `${match.id}|p1` ? 'drag-over-slot' : ''} ${shiftMode && shiftSource?.id && match.p1?.id === shiftSource.id ? 'shift-selected-slot' : ''} ${shiftMode ? 'shift-clickable-slot' : ''}`}
-                          onClick={shiftMode ? (e) => handleShiftSlotClick(e, match.p1, match.id, 'p1') : undefined}
+                          className={`${getCompetitorClass(match, match.p1, 'blue')} ${match.p1 !== null ? 'draggable-comp' : ''} ${dragOverSlotKey === `${match.id}|p1` ? 'drag-over-slot' : ''} ${effectiveShiftMode && effectiveShiftSource && (effectiveShiftSource.competitorId === match.p1?.id || effectiveShiftSource.id === match.p1?.id) && (!effectiveShiftSource.divisionId || effectiveShiftSource.divisionId === divisionId) ? 'shift-selected-slot' : ''} ${effectiveShiftMode ? 'shift-clickable-slot' : ''}`}
+                          onClick={effectiveShiftMode ? (e) => handleShiftSlotClick(e, match.p1, match.id, 'p1') : undefined}
                           onMouseEnter={() => match.p1 && setHoveredCompetitorId(match.p1.id)}
                           onMouseLeave={() => setHoveredCompetitorId(null)}
                           draggable={match.p1 !== null}
@@ -823,8 +845,8 @@ function BracketView({
 
                         {/* Red Corner Row */}
                         <div 
-                          className={`${getCompetitorClass(match, match.p2, 'red')} ${match.p2 !== null ? 'draggable-comp' : ''} ${dragOverSlotKey === `${match.id}|p2` ? 'drag-over-slot' : ''} ${shiftMode && shiftSource?.id && match.p2?.id === shiftSource.id ? 'shift-selected-slot' : ''} ${shiftMode ? 'shift-clickable-slot' : ''}`}
-                          onClick={shiftMode ? (e) => handleShiftSlotClick(e, match.p2, match.id, 'p2') : undefined}
+                          className={`${getCompetitorClass(match, match.p2, 'red')} ${match.p2 !== null ? 'draggable-comp' : ''} ${dragOverSlotKey === `${match.id}|p2` ? 'drag-over-slot' : ''} ${effectiveShiftMode && effectiveShiftSource && (effectiveShiftSource.competitorId === match.p2?.id || effectiveShiftSource.id === match.p2?.id) && (!effectiveShiftSource.divisionId || effectiveShiftSource.divisionId === divisionId) ? 'shift-selected-slot' : ''} ${effectiveShiftMode ? 'shift-clickable-slot' : ''}`}
+                          onClick={effectiveShiftMode ? (e) => handleShiftSlotClick(e, match.p2, match.id, 'p2') : undefined}
                           onMouseEnter={() => match.p2 && setHoveredCompetitorId(match.p2.id)}
                           onMouseLeave={() => setHoveredCompetitorId(null)}
                           draggable={match.p2 !== null}

@@ -1260,6 +1260,38 @@ export function swapCompetitorsAcrossBrackets(roundsA, roundsB, sourceCompId, ta
   return { ok: true, roundsA: clonedA, roundsB: clonedB, compA, compB };
 }
 
+/**
+ * Replaces a single competitor inside an already-generated bracket without scrambling other slots.
+ */
+export function replaceCompetitorInBracket(existingRounds, oldCompId, newComp) {
+  if (!Array.isArray(existingRounds) || existingRounds.length === 0 || !oldCompId || !newComp) {
+    return existingRounds;
+  }
+  if (hasRealCompletedMatches(existingRounds)) {
+    return existingRounds;
+  }
+  const cloned = JSON.parse(JSON.stringify(existingRounds));
+  const round0 = cloned[0] || [];
+  let replaced = false;
+  for (const m of round0) {
+    if (m.p1?.id === oldCompId) {
+      m.p1 = newComp;
+      replaced = true;
+    }
+    if (m.p2?.id === oldCompId) {
+      m.p2 = newComp;
+      replaced = true;
+    }
+  }
+  if (!replaced) return existingRounds;
+  rebuildBracketState(cloned);
+  assignActiveMatchNumbers(cloned);
+  if (cloned[0]?.[0]) {
+    cloned[0][0].drawId = `draw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+  return cloned;
+}
+
 
 
 

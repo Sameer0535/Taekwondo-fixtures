@@ -239,9 +239,33 @@ export function mergeTournamentState(local, remote) {
   return { merged, changed: !statesDeepEqual(local, merged) };
 }
 
+export function ensureUniqueCompetitors(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  let changed = false;
+  const out = list.map((c, idx) => {
+    if (!c || typeof c !== 'object') return c;
+    const rawId = typeof c.id === 'string' ? c.id.trim() : (c.id !== undefined && c.id !== null ? String(c.id).trim() : '');
+    if (rawId && !seen.has(rawId)) {
+      seen.add(rawId);
+      if (rawId === c.id) return c;
+      changed = true;
+      return { ...c, id: rawId };
+    }
+    changed = true;
+    let uniqueId = '';
+    do {
+      uniqueId = `c_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 8)}`;
+    } while (seen.has(uniqueId));
+    seen.add(uniqueId);
+    return { ...c, id: uniqueId };
+  });
+  return changed ? out : list;
+}
+
 export function normalizeStateShape(raw) {
   return {
-    competitors: Array.isArray(raw?.competitors) ? raw.competitors : [],
+    competitors: ensureUniqueCompetitors(Array.isArray(raw?.competitors) ? raw.competitors : []),
     brackets: raw?.brackets && typeof raw.brackets === 'object' ? raw.brackets : {},
     divisionCourts: raw?.divisionCourts && typeof raw.divisionCourts === 'object' ? raw.divisionCourts : {},
     customGroupCounts: raw?.customGroupCounts && typeof raw.customGroupCounts === 'object' ? raw.customGroupCounts : {},

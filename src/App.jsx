@@ -12,8 +12,10 @@ import {
   insertCompetitorsIntoBracket,
   hasRealCompletedMatches,
   placeCompetitorInBracket,
+  swapOrMoveCompetitorInBracket,
   removeCompetitorFromBracket,
-  swapCompetitorsAcrossBrackets
+  swapCompetitorsAcrossBrackets,
+  replaceCompetitorInBracket
 } from './utils/bracketBuilder';
 import {
   getCompetitorDivision,
@@ -42,7 +44,8 @@ import {
   pullSyncState,
   pushSyncState,
   loadRoomFromLocalStorage,
-  saveRoomToLocalStorage
+  saveRoomToLocalStorage,
+  ensureUniqueCompetitors
 } from './utils/syncEngine';
 import './App.css';
 
@@ -217,6 +220,8 @@ function FixturesWorkspace({
   const [addPlayersModalDivId, setAddPlayersModalDivId] = useState('');
   const [managePlayersModalDivId, setManagePlayersModalDivId] = useState('');
   const [dragTargetGroupId, setDragTargetGroupId] = useState('');
+  const [groupShiftMode, setGroupShiftMode] = useState(false);
+  const [groupShiftSource, setGroupShiftSource] = useState(null);
   const [selectedDivisionId, setSelectedDivisionId] = useState('');
 
   // Filter state for Divisions tab and Brackets tab (auto-follows tournamentMode: Official=Regular, Group-4=Freshers)
@@ -226,6 +231,11 @@ function FixturesWorkspace({
   const [divFilterAge, setDivFilterAge] = useState('all'); // 'all' | Age Division
   const [divFilterGender, setDivFilterGender] = useState('all'); // 'all' | Gender
   const prevTournamentModeRef = useRef(tournamentMode);
+
+  useEffect(() => {
+    setGroupShiftMode(false);
+    setGroupShiftSource(null);
+  }, [activeTab, tournamentMode]);
 
   useEffect(() => {
     if (prevTournamentModeRef.current !== tournamentMode) {
@@ -581,15 +591,76 @@ function FixturesWorkspace({
     };
   }, [roomId, pullFromServer, flushPushToServer]);
 
-  // Wrapped setters passed to children (automatically stamp timestamps & trigger sync)
+  // Wrapped setters passed to children (automatically stamp timestamps, enforce unique IDs, prune deleted brackets & trigger sync)
   const setCompetitors = useCallback((updater) => {
     const now = Date.now();
     applyLocalMutation(prev => {
-      const nextComps = typeof updater === 'function' ? updater(prev.competitors) : updater;
+      const rawNext = typeof updater === 'function' ? updater(prev.competitors) : updater;
+      const nextComps = ensureUniqueCompetitors(Array.isArray(rawNext) ? rawNext : []);
+      const prevIds = new Set((prev.competitors || []).map(c => c?.id).filter(Boolean));
+      const nextIds = new Set(nextComps.map(c => c?.id).filter(Boolean));
+      const removedIds = [...prevIds].filter(id => !nextIds.has(id));
+
+      if (removedIds.length === 0) {
+        return {
+          ...prev,
+          competitors: nextComps,
+          competitorsUpdatedAt: now
+        };
+      }
+
+      const removedSet = new Set(removedIds);
+      const nextBrackets = { ...(prev.brackets || {}) };
+      const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+
+      Object.keys(nextBrackets).forEach(bId => {
+        const rounds = nextBrackets[bId];
+        if (!Array.isArray(rounds) || rounds.length === 0) return;
+
+        // Collect all athlete objects currently inside Round 0 of this bracket
+        const bracketComps = [];
+        const seenInB = new Set();
+        rounds[0]?.forEach(m => {
+          [m?.p1, m?.p2].forEach(p => {
+            if (p && p.id && !seenInB.has(p.id)) {
+              seenInB.add(p.id);
+              bracketComps.push(p);
+            }
+          });
+        });
+
+        const affectedRemoved = removedIds.filter(rId => seenInB.has(rId));
+        if (affectedRemoved.length === 0) return;
+
+        const survivingInB = bracketComps.filter(c => !removedSet.has(c.id));
+        if (survivingInB.length === 0) {
+          delete nextBrackets[bId];
+          delete nextBrackets[bId + '_repechage'];
+          nextBracketUpdatedAt[bId] = now;
+        } else {
+          let updatedRounds = rounds;
+          let runningComps = bracketComps;
+          for (const remId of affectedRemoved) {
+            const remRes = removeCompetitorFromBracket(updatedRounds, runningComps, remId, false);
+            if (remRes.ok && Array.isArray(remRes.rounds) && remRes.rounds.length > 0) {
+              updatedRounds = remRes.rounds;
+              runningComps = runningComps.filter(c => c.id !== remId);
+            } else {
+              updatedRounds = generateBracket(survivingInB);
+              break;
+            }
+          }
+          nextBrackets[bId] = updatedRounds;
+          nextBracketUpdatedAt[bId] = now;
+        }
+      });
+
       return {
         ...prev,
-        competitors: Array.isArray(nextComps) ? nextComps : [],
-        competitorsUpdatedAt: now
+        competitors: nextComps,
+        competitorsUpdatedAt: now,
+        brackets: nextBrackets,
+        bracketUpdatedAt: nextBracketUpdatedAt
       };
     });
   }, [applyLocalMutation]);
@@ -1321,9 +1392,14 @@ function FixturesWorkspace({
       const { pools: nextPools } = buildGroup4Pools(updatedBaseComps, 4, Number(customGroupCounts?.[baseId]) || 0);
 
       applyLocalMutation(prev => {
-        const nextComps = prev.competitors
-          .filter(c => c.id !== compId)
-          .map(c => (groupNoByCompId[c.id] ? { ...c, groupNo: groupNoByCompId[c.id] } : c));
+        let removedOne = false;
+        const nextCompsRaw = prev.competitors.filter(c => {
+          if (!removedOne && c.id === compId) {
+            removedOne = true;
+            return false;
+          }
+          return true;
+        });
 
         const nextBrackets = { ...prev.brackets };
         const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
@@ -1348,12 +1424,24 @@ function FixturesWorkspace({
 
         delete nextBrackets[baseId];
         delete nextBrackets[baseId + '_repechage'];
+        nextBracketUpdatedAt[baseId] = now;
         currentSiblings.forEach(sib => {
           delete nextBrackets[sib.id];
           delete nextBrackets[sib.id + '_repechage'];
+          nextBracketUpdatedAt[sib.id] = now;
         });
 
         const finalPools = buildGroup4Pools(updatedBaseComps, 4, Number(nextCustomCounts[baseId]) || 0).pools;
+        const compactGroupNo = {};
+        finalPools.forEach(pool => {
+          pool.competitors.forEach(c => {
+            compactGroupNo[c.id] = pool.groupIndex;
+          });
+        });
+
+        const nextComps = nextCompsRaw.map(c => (
+          compactGroupNo[c.id] !== undefined ? { ...c, groupNo: compactGroupNo[c.id] } : c
+        ));
 
         if (finalPools.length === 1) {
           const singlePool = finalPools[0];
@@ -1361,7 +1449,7 @@ function FixturesWorkspace({
           const rounds = oldId === divId
             ? removeRes.rounds
             : (Array.isArray(prev.brackets[oldId]) && prev.brackets[oldId].length > 0 ? prev.brackets[oldId] : null);
-          if (rounds) {
+          if (rounds && Array.isArray(rounds) && rounds.length > 0) {
             nextBrackets[baseId] = rounds;
             nextBracketUpdatedAt[baseId] = now;
           }
@@ -1372,7 +1460,7 @@ function FixturesWorkspace({
             const rounds = oldId === divId
               ? removeRes.rounds
               : (Array.isArray(prev.brackets[oldId]) && prev.brackets[oldId].length > 0 ? prev.brackets[oldId] : null);
-            if (rounds) {
+            if (rounds && Array.isArray(rounds) && rounds.length > 0) {
               nextBrackets[newGId] = rounds;
               nextBracketUpdatedAt[newGId] = now;
             }
@@ -1489,12 +1577,23 @@ function FixturesWorkspace({
         nextRoundsB = swapRes.roundsB;
       } else {
         if (hasRealCompletedMatches(roundsA) || hasRealCompletedMatches(roundsB)) {
-          if (!window.confirm('Swapping across groups will regenerate an affected ungenerated/scored bracket. Continue?')) {
+          if (!window.confirm('Swapping across groups will reset affected scored matches in these pools. Continue?')) {
             return { ok: false, cancelled: true };
           }
+          nextRoundsA = Array.isArray(roundsA) && roundsA.length > 0
+            ? generateBracket(sourceDiv.competitors.map(c => (c.id === sourceCompetitorId ? { ...targetComp, groupNo: sourceDiv.groupIndex || 1 } : c)))
+            : undefined;
+          nextRoundsB = Array.isArray(roundsB) && roundsB.length > 0
+            ? generateBracket(targetDiv.competitors.map(c => (c.id === targetCompetitorId ? { ...sourceComp, groupNo: targetDiv.groupIndex || 1 } : c)))
+            : undefined;
+        } else {
+          nextRoundsA = Array.isArray(roundsA) && roundsA.length > 0
+            ? replaceCompetitorInBracket(roundsA, sourceCompetitorId, { ...targetComp, groupNo: sourceDiv.groupIndex || 1 })
+            : undefined;
+          nextRoundsB = Array.isArray(roundsB) && roundsB.length > 0
+            ? replaceCompetitorInBracket(roundsB, targetCompetitorId, { ...sourceComp, groupNo: targetDiv.groupIndex || 1 })
+            : undefined;
         }
-        nextRoundsA = generateBracket(sourceDiv.competitors.map(c => (c.id === sourceCompetitorId ? targetComp : c)));
-        nextRoundsB = generateBracket(targetDiv.competitors.map(c => (c.id === targetCompetitorId ? sourceComp : c)));
       }
 
       const srcGroupNo = sourceDiv.groupIndex || 1;
@@ -1502,23 +1601,27 @@ function FixturesWorkspace({
       groupNoByCompId[sourceCompetitorId] = dstGroupNo;
       groupNoByCompId[targetCompetitorId] = srcGroupNo;
 
-      applyLocalMutation(prev => ({
-        ...prev,
-        competitors: prev.competitors.map(c => (
-          groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
-        )),
-        competitorsUpdatedAt: now,
-        brackets: {
-          ...prev.brackets,
-          [sourceDivisionId]: nextRoundsA,
-          [targetDivisionId]: nextRoundsB
-        },
-        bracketUpdatedAt: {
-          ...(prev.bracketUpdatedAt || {}),
-          [sourceDivisionId]: now,
-          [targetDivisionId]: now
+      applyLocalMutation(prev => {
+        const nextBrackets = { ...prev.brackets };
+        const nextBracketUpdatedAt = { ...(prev.bracketUpdatedAt || {}) };
+        if (nextRoundsA) {
+          nextBrackets[sourceDivisionId] = nextRoundsA;
+          nextBracketUpdatedAt[sourceDivisionId] = now;
         }
-      }), { immediatePush: true });
+        if (nextRoundsB) {
+          nextBrackets[targetDivisionId] = nextRoundsB;
+          nextBracketUpdatedAt[targetDivisionId] = now;
+        }
+        return {
+          ...prev,
+          competitors: prev.competitors.map(c => (
+            groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
+          )),
+          competitorsUpdatedAt: now,
+          brackets: nextBrackets,
+          bracketUpdatedAt: nextBracketUpdatedAt
+        };
+      }, { immediatePush: true });
 
       return { ok: true, message: `Swapped ${sourceComp.name} with ${targetComp.name}.` };
     }
@@ -1532,7 +1635,10 @@ function FixturesWorkspace({
 
     const roundsSrc = brackets[sourceDivisionId];
     const roundsDst = brackets[targetDivisionId];
-    if (hasRealCompletedMatches(roundsSrc) || hasRealCompletedMatches(roundsDst)) {
+    const srcHasScored = Array.isArray(roundsSrc) && roundsSrc.some(r =>
+      Array.isArray(r) && r.some(m => m && m.status === 'completed' && !m.isSingleCompetitor && !m.isPodiumPlaced && (m.p1?.id === sourceCompetitorId || m.p2?.id === sourceCompetitorId))
+    );
+    if (srcHasScored || hasRealCompletedMatches(roundsDst)) {
       if (!window.confirm(`Moving ${sourceComp.name} to Group ${targetDiv.groupIndex} will update affected scored brackets. Continue?`)) {
         return { ok: false, cancelled: true };
       }
@@ -1541,25 +1647,25 @@ function FixturesWorkspace({
     const movedComp = { ...sourceComp, groupNo: targetDiv.groupIndex || 1 };
     groupNoByCompId[sourceCompetitorId] = targetDiv.groupIndex || 1;
 
-    // Update target group bracket
+    // Update target group bracket without randomly scrambling existing players
     let nextTargetRounds = null;
     const targetNextComps = [...targetDiv.competitors, movedComp];
     if (Array.isArray(roundsDst) && roundsDst.length > 0) {
-      const ins = insertCompetitorsIntoBracket(roundsDst, targetDiv.competitors, [movedComp], true);
-      nextTargetRounds = ins.rounds;
+      const ins = insertCompetitorsIntoBracket(roundsDst, targetDiv.competitors, [movedComp], srcHasScored || hasRealCompletedMatches(roundsDst));
+      nextTargetRounds = ins.rounds || generateBracket(targetNextComps);
       if (nextTargetRounds && targetMatchId && targetSide) {
-        const placed = placeCompetitorInBracket(nextTargetRounds, sourceCompetitorId, targetMatchId, targetSide);
+        const placed = placeCompetitorInBracket(nextTargetRounds, sourceCompetitorId, targetMatchId, targetSide, { allowResetCompleted: true });
         if (placed.ok) nextTargetRounds = placed.rounds;
       }
-    } else {
+    } else if (targetNextComps.length >= 1) {
       nextTargetRounds = generateBracket(targetNextComps);
     }
 
-    // Update source group bracket if athletes remain
+    // Update source group bracket preserving remaining matchups unless scored match conflicted
     const sourceNextComps = sourceDiv.competitors.filter(c => c.id !== sourceCompetitorId);
     let nextSourceRounds = null;
     if (sourceNextComps.length > 0 && Array.isArray(roundsSrc) && roundsSrc.length > 0) {
-      const rem = removeCompetitorFromBracket(roundsSrc, sourceDiv.competitors, sourceCompetitorId, true);
+      const rem = removeCompetitorFromBracket(roundsSrc, sourceDiv.competitors, sourceCompetitorId, srcHasScored);
       nextSourceRounds = rem.ok ? rem.rounds : generateBracket(sourceNextComps);
     } else if (sourceNextComps.length > 0) {
       nextSourceRounds = generateBracket(sourceNextComps);
@@ -1576,10 +1682,18 @@ function FixturesWorkspace({
     }
 
     const { pools: nextPools } = buildGroup4Pools(updatedBaseComps, 4, nextMinPools);
+    const compactGroupNo = {};
+    nextPools.forEach(pool => {
+      pool.competitors.forEach(c => {
+        compactGroupNo[c.id] = pool.groupIndex;
+      });
+    });
 
     applyLocalMutation(prev => {
       const nextComps = prev.competitors.map(c => (
-        groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
+        compactGroupNo[c.id] !== undefined
+          ? { ...c, groupNo: compactGroupNo[c.id] }
+          : (groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c)
       ));
 
       const nextBrackets = { ...prev.brackets };
@@ -1602,9 +1716,11 @@ function FixturesWorkspace({
 
       delete nextBrackets[targetBaseId];
       delete nextBrackets[targetBaseId + '_repechage'];
+      nextBracketUpdatedAt[targetBaseId] = now;
       siblingDivs.forEach(sib => {
         delete nextBrackets[sib.id];
         delete nextBrackets[sib.id + '_repechage'];
+        nextBracketUpdatedAt[sib.id] = now;
       });
 
       const resolvePoolRounds = (oldId) => {
@@ -1617,7 +1733,7 @@ function FixturesWorkspace({
 
       if (nextPools.length === 1) {
         const singleRounds = resolvePoolRounds(oldDivIdByOrigGroupNo[nextPools[0].originalGroupNo]);
-        if (singleRounds) {
+        if (singleRounds && singleRounds.length > 0) {
           nextBrackets[targetBaseId] = singleRounds;
           nextBracketUpdatedAt[targetBaseId] = now;
         }
@@ -1625,7 +1741,7 @@ function FixturesWorkspace({
         nextPools.forEach(pool => {
           const newGId = `${targetBaseId}_g${pool.groupIndex}`;
           const poolRounds = resolvePoolRounds(oldDivIdByOrigGroupNo[pool.originalGroupNo]);
-          if (poolRounds) {
+          if (poolRounds && poolRounds.length > 0) {
             nextBrackets[newGId] = poolRounds;
             nextBracketUpdatedAt[newGId] = now;
           }
@@ -1664,6 +1780,85 @@ function FixturesWorkspace({
     });
   };
 
+  const handleToggleGroupShift = () => {
+    setGroupShiftMode(prev => !prev);
+    setGroupShiftSource(null);
+  };
+
+  const handleGroupShiftSelect = ({ divisionId: clickedDivId, competitor, matchId, side }) => {
+    if (!groupShiftMode) return;
+
+    if (!groupShiftSource) {
+      if (!competitor) return;
+      setGroupShiftSource({
+        divisionId: clickedDivId,
+        competitorId: competitor.id,
+        competitorName: competitor.name
+      });
+      return;
+    }
+
+    if (competitor && competitor.id === groupShiftSource.competitorId && clickedDivId === groupShiftSource.divisionId) {
+      setGroupShiftSource(null);
+      return;
+    }
+
+    // Same group shift/swap
+    if (clickedDivId === groupShiftSource.divisionId) {
+      const currentRounds = brackets[clickedDivId];
+      if (!Array.isArray(currentRounds) || currentRounds.length === 0) {
+        setGroupShiftSource(null);
+        return;
+      }
+      let res = swapOrMoveCompetitorInBracket(
+        currentRounds,
+        groupShiftSource.competitorId,
+        competitor?.id || null,
+        matchId,
+        side,
+        { allowResetCompleted: false }
+      );
+      if (res.needsConfirm) {
+        if (!window.confirm(`${res.error}\n\nContinue and reset that match result?`)) {
+          return;
+        }
+        res = swapOrMoveCompetitorInBracket(
+          currentRounds,
+          groupShiftSource.competitorId,
+          competitor?.id || null,
+          matchId,
+          side,
+          { allowResetCompleted: true }
+        );
+      }
+      if (!res.ok) {
+        if (res.error) alert(res.error);
+        return;
+      }
+      if (res.rounds && res.rounds !== currentRounds) {
+        setBrackets(prev => ({
+          ...prev,
+          [clickedDivId]: res.rounds
+        }));
+      }
+      setGroupShiftSource(null);
+      return;
+    }
+
+    // Cross-group shift/swap or move into empty pool
+    const crossRes = handleCrossGroupDrop({
+      sourceDivisionId: groupShiftSource.divisionId,
+      sourceCompetitorId: groupShiftSource.competitorId,
+      targetDivisionId: clickedDivId,
+      targetCompetitorId: competitor?.id || null,
+      targetMatchId: matchId || null,
+      targetSide: side || null
+    });
+    if (crossRes?.ok) {
+      setGroupShiftSource(null);
+    }
+  };
+
   const handleCreateNewGroup4Pool = (baseDivId) => {
     if (!baseDivId || tournamentMode !== 'group4') return;
     const currentSiblings = Object.values(divisions)
@@ -1673,11 +1868,12 @@ function FixturesWorkspace({
     if (currentSiblings.length === 0) return;
 
     const nextGroupTotal = Math.max(2, currentSiblings.length + 1);
+    const newGroupId = `${baseDivId}_g${nextGroupTotal}`;
     const now = Date.now();
     const groupNoByCompId = {};
     currentSiblings.forEach(sib => {
       sib.competitors.forEach(c => {
-        groupNoByCompId[c.id] = sib.groupIndex || 1;
+        if (c?.id) groupNoByCompId[c.id] = sib.groupIndex || 1;
       });
     });
 
@@ -1687,6 +1883,12 @@ function FixturesWorkspace({
       const nextCourts = { ...prev.divisionCourts };
       const nextCourtUpdatedAt = { ...(prev.courtUpdatedAt || {}) };
 
+      // Ensure the brand new empty group never renders an old stale bracket
+      delete nextBrackets[newGroupId];
+      delete nextBrackets[newGroupId + '_repechage'];
+      nextBracketUpdatedAt[newGroupId] = now;
+      delete nextCourts[newGroupId];
+
       // If expanding from a single-pool division id -> `_g1`, migrate its bracket & court cleanly
       if (currentSiblings.length === 1 && currentSiblings[0].id === baseDivId) {
         const g1Id = `${baseDivId}_g1`;
@@ -1694,19 +1896,21 @@ function FixturesWorkspace({
           nextBrackets[g1Id] = nextBrackets[baseDivId];
           nextBracketUpdatedAt[g1Id] = now;
           delete nextBrackets[baseDivId];
+          nextBracketUpdatedAt[baseDivId] = now;
         }
         delete nextBrackets[baseDivId + '_repechage'];
         if (nextCourts[baseDivId] !== undefined) {
           nextCourts[g1Id] = nextCourts[baseDivId];
           nextCourtUpdatedAt[g1Id] = now;
           delete nextCourts[baseDivId];
+          nextCourtUpdatedAt[baseDivId] = now;
         }
       }
 
       return {
         ...prev,
         competitors: prev.competitors.map(c => (
-          groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
+          c?.id && groupNoByCompId[c.id] !== undefined ? { ...c, groupNo: groupNoByCompId[c.id] } : c
         )),
         competitorsUpdatedAt: now,
         brackets: nextBrackets,
@@ -1724,7 +1928,7 @@ function FixturesWorkspace({
       };
     }, { immediatePush: true });
 
-    const newGroupId = `${baseDivId}_g${nextGroupTotal}`;
+    setGroupShiftSource(null);
     setSelectedDivisionId(newGroupId);
     setTimeout(() => {
       const el = document.getElementById(`group-panel-${newGroupId}`);
@@ -2363,7 +2567,10 @@ function FixturesWorkspace({
 
                 <select
                   value={selectedDivisionId}
-                  onChange={(e) => setSelectedDivisionId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedDivisionId(e.target.value);
+                    setGroupShiftSource(null);
+                  }}
                   className="form-control"
                   style={{ width: 'auto', minWidth: '260px' }}
                 >
@@ -2558,12 +2765,19 @@ function FixturesWorkspace({
                   </div>
 
                   {activeSiblingGroups.map(grp => {
-                    const grpRounds = brackets[grp.id];
+                    const grpRounds = grp.count > 0 ? brackets[grp.id] : null;
                     const isDropHovered = dragTargetGroupId === grp.id;
+                    const isShiftMoveTarget = Boolean(
+                      groupShiftMode &&
+                      groupShiftSource &&
+                      groupShiftSource.divisionId !== grp.id &&
+                      grp.count < 4
+                    );
                     return (
                       <div
                         key={grp.id}
                         id={`group-panel-${grp.id}`}
+                        onClick={isShiftMoveTarget && !grpRounds ? () => handleGroupShiftSelect({ divisionId: grp.id, competitor: null }) : undefined}
                         onDragOver={(e) => {
                           e.preventDefault();
                           if (dragTargetGroupId !== grp.id) setDragTargetGroupId(grp.id);
@@ -2593,7 +2807,7 @@ function FixturesWorkspace({
                           }
                         }}
                         style={{
-                          border: isDropHovered
+                          border: isDropHovered || isShiftMoveTarget
                             ? '2px dashed #2563eb'
                             : grp.id === selectedDivisionId
                               ? '2px solid #93c5fd'
@@ -2601,6 +2815,7 @@ function FixturesWorkspace({
                           borderRadius: '10px',
                           padding: '0.9rem',
                           backgroundColor: isDropHovered ? '#eff6ff' : '#ffffff',
+                          cursor: isShiftMoveTarget && !grpRounds ? 'pointer' : 'default',
                           transition: 'border-color 0.15s ease, background-color 0.15s ease',
                           pageBreakAfter: 'always'
                         }}
@@ -2704,12 +2919,18 @@ function FixturesWorkspace({
                             onOpenManagePlayers={() => setManagePlayersModalDivId(grp.id)}
                             onCrossDivisionDrop={handleCrossGroupDrop}
                             hideHeaderTitle={true}
+                            sharedShiftMode={groupShiftMode}
+                            sharedShiftSource={groupShiftSource}
+                            onToggleSharedShift={handleToggleGroupShift}
+                            onSharedShiftSelect={handleGroupShiftSelect}
                           />
                         ) : (
-                          <div style={{ textAlign: 'center', padding: '1.75rem', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                            {grp.count === 0
-                              ? `Group ${grp.groupIndex} is empty (0 / 4 athletes). Drag any athlete card from another group onto this box, click + Add Player, or open Delete / Place on another group to move players here.`
-                              : `No bracket generated for Group ${grp.groupIndex} yet (${grp.count} ${grp.count === 1 ? 'athlete' : 'athletes'}: ${grp.competitors.map(c => c.name).join(', ')}).`}
+                          <div style={{ textAlign: 'center', padding: '1.75rem', color: isShiftMoveTarget ? '#1d4ed8' : 'var(--text-muted)', fontSize: '0.88rem', fontWeight: isShiftMoveTarget ? 600 : 400 }}>
+                            {isShiftMoveTarget
+                              ? `Click here to move ${groupShiftSource.competitorName} into Group ${grp.groupIndex} (${grp.count}/4 athletes)`
+                              : grp.count === 0
+                                ? `Group ${grp.groupIndex} is empty (0 / 4 athletes). Drag any athlete card from another group onto this box, click + Add Player, or open Delete / Place on another group to move players here.`
+                                : `No bracket generated for Group ${grp.groupIndex} yet (${grp.count} ${grp.count === 1 ? 'athlete' : 'athletes'}: ${grp.competitors.map(c => c.name).join(', ')}).`}
                           </div>
                         )}
                       </div>
